@@ -7,6 +7,29 @@ export const SceneSchema = z.object({
   visualDescription: z.string(),
   cameraMotion: z.string().default('push-in'),
   transition: z.string().default('cut'),
+  asset: z.object({
+    src: z.string(),
+    kind: z.enum(['IMAGE', 'VIDEO']),
+    fit: z.enum(['cover', 'contain', 'fill']).default('cover'),
+    focalPoint: z.object({x: z.number().min(0).max(1), y: z.number().min(0).max(1)}).default({x: 0.5, y: 0.5}),
+    trimStartSeconds: z.number().min(0).default(0),
+    trimEndSeconds: z.number().positive().optional(),
+    playbackRate: z.number().positive().default(1),
+  }).optional(),
+});
+
+export const CaptionWordSchema = z.object({
+  text: z.string(),
+  start: z.number().min(0),
+  end: z.number().min(0),
+  confidence: z.number().min(0).max(1).optional(),
+});
+
+export const CaptionCueSchema = z.object({
+  text: z.string(),
+  start: z.number().min(0),
+  end: z.number().min(0),
+  words: z.array(CaptionWordSchema).default([]),
 });
 
 export const VideoPropsSchema = z.object({
@@ -22,6 +45,14 @@ export const VideoPropsSchema = z.object({
     surface: z.string(),
     accent: z.string(),
   }),
+  captions: z.array(CaptionCueSchema).default([]),
+  captionStyle: z.object({
+    position: z.enum(['top', 'middle', 'bottom']).default('bottom'),
+    activeColor: z.string().default('#F2FF74'),
+    textColor: z.string().default('#FFFFFF'),
+    backgroundColor: z.string().default('#11120FCC'),
+  }).default({position: 'bottom', activeColor: '#F2FF74', textColor: '#FFFFFF', backgroundColor: '#11120FCC'}),
+  safeZones: z.object({top: z.number().default(140), right: z.number().default(80), bottom: z.number().default(250), left: z.number().default(80)}).default({top: 140, right: 80, bottom: 250, left: 80}),
   scenes: z.array(SceneSchema).min(1),
 });
 
@@ -47,6 +78,9 @@ export const defaultVideoProps: VideoProps = {
   disclosure: 'Synthetic or dramatized demonstration',
   durationSeconds: 30,
   brand: {primary: '#F2FF74', background: '#11120F', surface: '#F4F1E8', accent: '#FF6B4A'},
+  captions: [],
+  captionStyle: {position: 'bottom', activeColor: '#F2FF74', textColor: '#FFFFFF', backgroundColor: '#11120FCC'},
+  safeZones: {top: 140, right: 80, bottom: 250, left: 80},
   scenes: [
     {durationSeconds: 5, narration: '', onScreenText: 'STOP STARTING FROM ZERO', visualDescription: 'Creator hook', cameraMotion: 'push-in', transition: 'cut'},
     {durationSeconds: 5, narration: '', onScreenText: 'THE REPEAT-WORK TAX', visualDescription: 'Problem montage', cameraMotion: 'pan', transition: 'wipe'},

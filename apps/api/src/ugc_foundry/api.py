@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import json
 import mimetypes
@@ -11,7 +12,6 @@ from typing import Any
 import httpx
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     Header,
@@ -25,36 +25,49 @@ from sqlalchemy.inspection import inspect as sqlalchemy_inspect
 from sqlalchemy.orm import Session, selectinload
 
 from .analytics import command_centre_metrics, derived_metrics, generate_recommendations
-from .automation_pipeline import build_stage_records, execute_pipeline_run
-from .codex_power import CodexPower, execute_codex_run
+from .automation_engine import create_recipe_run, retry_recipe_stage
+from .automation_pipeline import build_stage_records
+from .codex_power import CodexPower
 from .config import get_settings
 from .database import get_db
+from .durable_jobs import cancel_job, dispatch_job, enqueue_job
 from .exports import create_export, export_path
 from .local_media import LocalMediaProvider, LocalModelUnavailable
 from .models import (
     ApplicationSetting,
+    ApprovalRequest,
     Asset,
     AudienceSegment,
+    AudioMix,
+    AutomationRecipe,
+    AutomationRecipeRun,
     AutomationRule,
     AutomationRun,
     Brand,
     Campaign,
+    CaptionTrack,
     CodexRun,
     ContentIdea,
     ContentMetric,
     ContentProject,
     CostEvent,
     CreatorProfile,
+    DurableJob,
     Experiment,
     ExportPackage,
     Hook,
     LibraryRecord,
     LocalGenerationJob,
+    NarrationTrack,
     Offer,
     PipelineRun,
+    PipelineStageRun,
     PlatformVariant,
     Product,
+    ProductIntake,
     ProviderConfiguration,
+    Publication,
+    PublicMediaGrant,
     QualityCheck,
     Recommendation,
     RenderArtifact,
@@ -62,17 +75,25 @@ from .models import (
     RenderTemplate,
     ResearchItem,
     Script,
+    SocialAccount,
     Storyboard,
+    StoryboardScene,
 )
 from .posts import render_post_slides
-from .rendering import render_job
+from .publishing import begin_oauth, finish_oauth, poll_publication_status
 from .schemas import (
+    AnalyticsSyncRequest,
+    ApprovalDecision,
     AudienceCreate,
     AudienceRead,
+    AutomationRecipeCreate,
+    AutomationRecipeUpdate,
     BrandCreate,
     BrandRead,
     CampaignRead,
     CodexPowerRequest,
+    ExperimentAnalysisRequest,
+    ExperimentNextBatchRequest,
     HookRead,
     IdeaRead,
     JobReceipt,
@@ -86,12 +107,17 @@ from .schemas import (
     PipelineRunCreate,
     PostRenderRequest,
     ProductCreate,
+    ProductIntakeConfirm,
+    ProductIntakeCreate,
     ProductRead,
     ProjectRead,
     ProviderSecretWrite,
+    PublicationCreate,
+    PublicationUpdate,
     QuickCreateRequest,
     RenderCreate,
     ResearchCreate,
+    SceneUpdate,
     ScriptRead,
     ScriptUpdate,
     StatusTransition,
@@ -184,7 +210,7 @@ def health(db: Session = Depends(get_db)) -> dict[str, Any]:
     return {
         "status": "ok",
         "database": "ready",
-        "redis": "optional-inline" if settings.inline_jobs else "required",
+        "durable_queue": "sqlite-inline" if settings.inline_jobs else "sqlite-worker",
         "provider_mode": settings.provider_mode,
         "time": datetime.now(timezone.utc).isoformat(),
     }
@@ -368,6 +394,24 @@ def get_project(project_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[st
     variants = db.scalars(select(PlatformVariant).where(PlatformVariant.project_id == project.id)).all()
     renders = db.scalars(select(RenderJob).where(RenderJob.project_id == project.id).order_by(RenderJob.created_at.desc())).all()
     checks = db.scalars(select(QualityCheck).where(QualityCheck.project_id == project.id).order_by(QualityCheck.created_at.desc())).all()
+    narration = db.scalar(
+        select(NarrationTrack)
+        .where(NarrationTrack.project_id == project.id)
+        .order_by(NarrationTrack.created_at.desc())
+    )
+    captions = db.scalar(
+        select(CaptionTrack)
+        .where(CaptionTrack.project_id == project.id)
+        .order_by(CaptionTrack.created_at.desc())
+    )
+    audio_mix = db.scalar(
+        select(AudioMix)
+        .where(AudioMix.project_id == project.id)
+        .order_by(AudioMix.created_at.desc())
+    )
+    narration_payload = db_payload(narration) if narration else None
+    if narration_payload and narration:
+        narration_payload["preview_url"] = f"/api/assets/{narration.asset_id}/preview"
     return {
         "project": ProjectRead.model_validate(project),
         "campaign": CampaignRead.model_validate(campaign),
@@ -378,6 +422,9 @@ def get_project(project_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[st
         "platform_variants": db_payload(variants),
         "renders": [render_payload(db, render) for render in renders],
         "quality_checks": db_payload(checks),
+        "narration_track": narration_payload,
+        "caption_track": db_payload(captions) if captions else None,
+        "audio_mix": db_payload(audio_mix) if audio_mix else None,
     }
 
 
@@ -529,6 +576,9 @@ def upload_asset(
         file_hash=digest,
         source=source.upper(),
         license=license,
+        rights_status="APPROVED" if license.strip() else "REVIEW_REQUIRED",
+        rights_reference="Operator declaration supplied during upload" if license.strip() else None,
+        synthetic=False,
     )
     db.add(asset)
     db.commit()
@@ -584,7 +634,6 @@ def render_templates(db: Session = Depends(get_db)) -> dict[str, Any]:
 def create_render(
     project_id: uuid.UUID,
     payload: RenderCreate,
-    background_tasks: BackgroundTasks,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
 ) -> JobReceipt:
@@ -607,14 +656,18 @@ def create_render(
     )
     project.state = "READY_TO_RENDER"
     db.add(job)
+    db.flush()
+    durable_job = enqueue_job(
+        db,
+        job_type="RENDER_PROJECT",
+        payload={"render_job_id": str(job.id)},
+        idempotency_key=f"render:{job.id}",
+        queue="render",
+        max_attempts=3,
+    )
     db.commit()
     db.refresh(job)
-    if settings.inline_jobs:
-        background_tasks.add_task(render_job, job.id)
-    else:
-        from .worker import render_project
-
-        render_project.send(str(job.id))
+    dispatch_job(db, durable_job)
     return JobReceipt(id=job.id, status=job.status, progress=job.progress, stream_url=f"/api/renders/{job.id}/events")
 
 
@@ -650,13 +703,19 @@ def cancel_render(job_id: uuid.UUID, db: Session = Depends(get_db)) -> RenderJob
     if job.status in {"COMPLETED", "FAILED", "CANCELLED"}:
         raise HTTPException(status_code=409, detail="Render cannot be cancelled in its current state")
     job.status = "CANCELLED"
+    durable_jobs = db.scalars(
+        select(DurableJob).where(DurableJob.job_type == "RENDER_PROJECT")
+    ).all()
+    for durable_job in durable_jobs:
+        if durable_job.payload.get("render_job_id") == str(job.id):
+            cancel_job(db, durable_job)
     db.commit()
     db.refresh(job)
     return db_payload(job)
 
 
 @router.post("/renders/{job_id}/retry", response_model=JobReceipt, status_code=202)
-def retry_render(job_id: uuid.UUID, background_tasks: BackgroundTasks, db: Session = Depends(get_db)) -> JobReceipt:
+def retry_render(job_id: uuid.UUID, db: Session = Depends(get_db)) -> JobReceipt:
     job = get_or_404(db, RenderJob, job_id)
     if job.status not in {"FAILED", "RETRYING"}:
         raise HTTPException(status_code=409, detail="Only failed renders can be retried")
@@ -666,13 +725,16 @@ def retry_render(job_id: uuid.UUID, background_tasks: BackgroundTasks, db: Sessi
     job.progress = 0
     job.error_code = None
     job.error_message = None
+    durable_job = enqueue_job(
+        db,
+        job_type="RENDER_PROJECT",
+        payload={"render_job_id": str(job.id)},
+        idempotency_key=f"render:{job.id}:retry:{job.attempt_count + 1}",
+        queue="render",
+        max_attempts=3,
+    )
     db.commit()
-    if settings.inline_jobs:
-        background_tasks.add_task(render_job, job.id)
-    else:
-        from .worker import render_project
-
-        render_project.send(str(job.id))
+    dispatch_job(db, durable_job)
     return JobReceipt(id=job.id, status=job.status, progress=job.progress, stream_url=f"/api/renders/{job.id}/events")
 
 
@@ -778,6 +840,44 @@ def experiments(campaign_id: uuid.UUID | None = None, db: Session = Depends(get_
     return {"items": db_payload(items), "total": len(items)}
 
 
+@router.post("/experiments/{experiment_id}/analyze", status_code=202)
+def analyze_experiment_run(
+    experiment_id: uuid.UUID,
+    payload: ExperimentAnalysisRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    get_or_404(db, Experiment, experiment_id)
+    job = enqueue_job(
+        db,
+        job_type="ANALYZE_EXPERIMENT",
+        payload={"experiment_id": str(experiment_id), **payload.model_dump()},
+        idempotency_key=f"analyze:{experiment_id}:{datetime.now(timezone.utc).date().isoformat()}:{payload.min_views}:{payload.min_observation_hours}",
+        queue="analytics",
+    )
+    db.commit()
+    dispatch_job(db, job)
+    return {"job_id": str(job.id), "status": job.status}
+
+
+@router.post("/experiments/{experiment_id}/next-batch", status_code=202)
+def create_experiment_next_batch(
+    experiment_id: uuid.UUID,
+    payload: ExperimentNextBatchRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    get_or_404(db, Experiment, experiment_id)
+    job = enqueue_job(
+        db,
+        job_type="NEXT_BATCH",
+        payload={"experiment_id": str(experiment_id), **payload.model_dump()},
+        idempotency_key=f"next-batch:{experiment_id}:{datetime.now(timezone.utc).isoformat()}",
+        queue="pipeline",
+    )
+    db.commit()
+    dispatch_job(db, job)
+    return {"job_id": str(job.id), "status": job.status}
+
+
 @router.post("/campaigns/{campaign_id}/recommendations", status_code=201)
 def create_recommendations(campaign_id: uuid.UUID, project_id: uuid.UUID | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
     campaign = get_or_404(db, Campaign, campaign_id)
@@ -835,7 +935,6 @@ STUDIO_STAGE_DEFINITIONS = {
 @router.post("/automation-studio/runs", status_code=202)
 def create_pipeline_run(
     payload: PipelineRunCreate,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     project = get_or_404(db, ContentProject, payload.project_id)
@@ -859,9 +958,17 @@ def create_pipeline_run(
         outputs={},
     )
     db.add(run)
+    db.flush()
+    durable_job = enqueue_job(
+        db,
+        job_type="LEGACY_PIPELINE_RUN",
+        payload={"run_id": str(run.id)},
+        idempotency_key=f"legacy-pipeline:{run.id}",
+        queue="pipeline",
+    )
     db.commit()
     db.refresh(run)
-    background_tasks.add_task(execute_pipeline_run, run.id)
+    dispatch_job(db, durable_job)
     return {"id": run.id, "status": run.status, "poll_url": f"/api/automation-studio/runs/{run.id}"}
 
 
@@ -889,7 +996,6 @@ def cancel_pipeline_run(run_id: uuid.UUID, db: Session = Depends(get_db)) -> dic
 @router.post("/automation-studio/runs/{run_id}/retry", status_code=202)
 def retry_pipeline_run(
     run_id: uuid.UUID,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     source = get_or_404(db, PipelineRun, run_id)
@@ -908,9 +1014,17 @@ def retry_pipeline_run(
         outputs={},
     )
     db.add(run)
+    db.flush()
+    durable_job = enqueue_job(
+        db,
+        job_type="LEGACY_PIPELINE_RUN",
+        payload={"run_id": str(run.id)},
+        idempotency_key=f"legacy-pipeline:{run.id}",
+        queue="pipeline",
+    )
     db.commit()
     db.refresh(run)
-    background_tasks.add_task(execute_pipeline_run, run.id)
+    dispatch_job(db, durable_job)
     return {"id": run.id, "status": run.status, "poll_url": f"/api/automation-studio/runs/{run.id}"}
 
 
@@ -959,6 +1073,530 @@ def run_automation(rule_id: uuid.UUID, db: Session = Depends(get_db)) -> Automat
     db.commit()
     db.refresh(run)
     return db_payload(run)
+
+
+@router.get("/automation-recipes")
+def list_automation_recipes(db: Session = Depends(get_db)) -> dict[str, Any]:
+    items = db.scalars(
+        select(AutomationRecipe)
+        .where(AutomationRecipe.deleted_at.is_(None))
+        .order_by(AutomationRecipe.updated_at.desc())
+    ).all()
+    return {"items": db_payload(items), "total": len(items)}
+
+
+@router.post("/automation-recipes", status_code=201)
+def create_automation_recipe(
+    payload: AutomationRecipeCreate, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    brand = get_or_404(db, Brand, payload.brand_id)
+    product = get_or_404(db, Product, payload.product_id)
+    if product.brand_id != brand.id:
+        raise HTTPException(status_code=422, detail="Product must belong to the selected brand")
+    recipe = AutomationRecipe(
+        **payload.model_dump(exclude={"connected_account_ids"}),
+        connected_account_ids=[str(value) for value in payload.connected_account_ids],
+        state="ACTIVE",
+    )
+    db.add(recipe)
+    db.commit()
+    db.refresh(recipe)
+    return db_payload(recipe)
+
+
+@router.patch("/automation-recipes/{recipe_id}")
+def update_automation_recipe(
+    recipe_id: uuid.UUID,
+    payload: AutomationRecipeUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    recipe = get_or_404(db, AutomationRecipe, recipe_id)
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(recipe, key, value)
+    db.commit()
+    db.refresh(recipe)
+    return db_payload(recipe)
+
+
+@router.post("/automation-recipes/{recipe_id}/runs", status_code=202)
+def run_automation_recipe(recipe_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    recipe = get_or_404(db, AutomationRecipe, recipe_id)
+    if recipe.state != "ACTIVE":
+        raise HTTPException(status_code=409, detail=f"Recipe is {recipe.state}")
+    try:
+        run = create_recipe_run(db, recipe)
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return {"id": run.id, "status": run.status, "poll_url": f"/api/automation-recipes/runs/{run.id}"}
+
+
+@router.get("/automation-recipes/runs")
+def list_automation_recipe_runs(db: Session = Depends(get_db)) -> dict[str, Any]:
+    items = db.scalars(
+        select(AutomationRecipeRun).order_by(AutomationRecipeRun.created_at.desc()).limit(100)
+    ).all()
+    payloads = []
+    for item in items:
+        payload = db_payload(item)
+        payload["stages"] = db_payload(
+            db.scalars(
+                select(PipelineStageRun)
+                .where(PipelineStageRun.recipe_run_id == item.id)
+                .order_by(PipelineStageRun.sequence)
+            ).all()
+        )
+        payloads.append(payload)
+    return {"items": payloads, "total": len(payloads)}
+
+
+@router.get("/automation-recipes/runs/{run_id}")
+def get_automation_recipe_run(run_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    run = get_or_404(db, AutomationRecipeRun, run_id)
+    stages = db.scalars(
+        select(PipelineStageRun)
+        .where(PipelineStageRun.recipe_run_id == run.id)
+        .order_by(PipelineStageRun.sequence)
+    ).all()
+    payload = db_payload(run)
+    payload["stages"] = db_payload(stages)
+    return payload
+
+
+@router.post("/pipeline-runs/{run_id}/stages/{stage_key}/retry", status_code=202)
+def retry_automation_recipe_stage(
+    run_id: uuid.UUID, stage_key: str, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    run = get_or_404(db, AutomationRecipeRun, run_id)
+    try:
+        retry_recipe_stage(db, run, stage_key.upper())
+    except RuntimeError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return {"id": run.id, "status": "QUEUED", "stage": stage_key.upper()}
+
+
+@router.post("/pipeline-runs/{run_id}/cancel")
+def cancel_automation_recipe_run(run_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    run = get_or_404(db, AutomationRecipeRun, run_id)
+    run.cancel_requested = True
+    jobs = [
+        job
+        for job in db.scalars(
+            select(DurableJob).where(DurableJob.job_type == "AUTOMATION_RECIPE_RUN")
+        ).all()
+        if job.payload.get("recipe_run_id") == str(run.id)
+    ]
+    for job in jobs:
+        cancel_job(db, job)
+    render_jobs = db.scalars(
+        select(RenderJob).where(RenderJob.idempotency_key.like(f"recipe:{run.id}:render:%"))
+    ).all()
+    for render_job_record in render_jobs:
+        if render_job_record.status not in {"COMPLETED", "FAILED", "CANCELLED"}:
+            render_job_record.status = "CANCELLED"
+    db.commit()
+    return {"id": run.id, "cancel_requested": True}
+
+
+@router.get("/jobs")
+def list_durable_jobs(status: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    query = select(DurableJob).where(DurableJob.deleted_at.is_(None))
+    if status:
+        query = query.where(DurableJob.status == status.upper())
+    items = db.scalars(query.order_by(DurableJob.created_at.desc()).limit(200)).all()
+    return {"items": db_payload(items), "total": len(items)}
+
+
+@router.get("/jobs/summary")
+def durable_job_summary(db: Session = Depends(get_db)) -> dict[str, Any]:
+    rows = db.execute(
+        select(DurableJob.status, func.count()).group_by(DurableJob.status)
+    ).all()
+    return {"counts": {status: count for status, count in rows}}
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_durable_job(job_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    job = get_or_404(db, DurableJob, job_id)
+    cancel_job(db, job)
+    return db_payload(job)
+
+
+@router.post("/jobs/{job_id}/retry", status_code=202)
+def retry_durable_job(job_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    job = get_or_404(db, DurableJob, job_id)
+    if job.status not in {"FAILED", "CANCELLED"}:
+        raise HTTPException(status_code=409, detail="Only failed or cancelled jobs can be retried")
+    job.status = "QUEUED"
+    job.cancel_requested = False
+    job.available_at = datetime.now(timezone.utc)
+    job.last_error = None
+    job.max_attempts = max(job.max_attempts, job.attempt_count + 1)
+    db.commit()
+    dispatch_job(db, job)
+    return db_payload(job)
+
+
+@router.get("/approvals")
+def list_approvals(status: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    query = select(ApprovalRequest).where(ApprovalRequest.deleted_at.is_(None))
+    if status:
+        query = query.where(ApprovalRequest.status == status.upper())
+    items = db.scalars(query.order_by(ApprovalRequest.created_at.desc())).all()
+    return {"items": db_payload(items), "total": len(items)}
+
+
+@router.post("/approvals/{approval_id}/approve")
+def decide_approval(
+    approval_id: uuid.UUID,
+    payload: ApprovalDecision,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    approval = get_or_404(db, ApprovalRequest, approval_id)
+    if approval.status != "PENDING":
+        raise HTTPException(status_code=409, detail="Approval has already been decided")
+    approval.status = payload.decision
+    approval.decision_notes = payload.notes
+    approval.decided_at = datetime.now(timezone.utc)
+    db.commit()
+    if approval.recipe_run_id:
+        remaining = db.scalar(
+            select(func.count())
+            .select_from(ApprovalRequest)
+            .where(
+                ApprovalRequest.recipe_run_id == approval.recipe_run_id,
+                ApprovalRequest.status == "PENDING",
+            )
+        ) or 0
+        if remaining == 0:
+            run = get_or_404(db, AutomationRecipeRun, approval.recipe_run_id)
+            retry_recipe_stage(db, run, "HUMAN_APPROVAL")
+    elif approval.requested_payload.get("publication_id") and payload.decision == "APPROVED":
+        publication = get_or_404(
+            db, Publication, uuid.UUID(str(approval.requested_payload["publication_id"]))
+        )
+        publication.consent_snapshot = {
+            "approved": True,
+            "approval_id": str(approval.id),
+            "approved_at": approval.decided_at.isoformat() if approval.decided_at else None,
+        }
+        publication.status = (
+            "SCHEDULED"
+            if publication.scheduled_for and publication.scheduled_for > datetime.now(timezone.utc)
+            else "QUEUED"
+        )
+        if publication.status == "SCHEDULED":
+            db.commit()
+            return db_payload(approval)
+        job = enqueue_job(
+            db,
+            job_type="PUBLISH_CONTENT",
+            payload={"publication_id": str(publication.id)},
+            idempotency_key=f"publish:{publication.id}",
+            queue="publishing",
+        )
+        db.commit()
+        dispatch_job(db, job)
+    return db_payload(approval)
+
+
+@router.get("/social-accounts")
+def list_social_accounts(db: Session = Depends(get_db)) -> dict[str, Any]:
+    items = db.scalars(
+        select(SocialAccount)
+        .where(SocialAccount.deleted_at.is_(None))
+        .order_by(SocialAccount.updated_at.desc())
+    ).all()
+    safe = []
+    for item in items:
+        payload = db_payload(item)
+        payload.pop("token_reference", None)
+        payload.pop("refresh_token_reference", None)
+        safe.append(payload)
+    return {"items": safe, "total": len(safe)}
+
+
+@router.get("/social-accounts/{platform}/oauth/start")
+def start_social_oauth(platform: str, db: Session = Depends(get_db)) -> dict[str, str]:
+    try:
+        return begin_oauth(db, platform.lower())
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.get("/social-accounts/{platform}/oauth/callback")
+def finish_social_oauth(
+    platform: str,
+    state: str,
+    code: str,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        account = finish_oauth(db, platform.lower(), state, code)
+    except (RuntimeError, httpx.HTTPError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    payload = db_payload(account)
+    payload.pop("token_reference", None)
+    payload.pop("refresh_token_reference", None)
+    return payload
+
+
+@router.post("/publications", status_code=201)
+def create_publication(payload: PublicationCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    project = get_or_404(db, ContentProject, payload.project_id)
+    if payload.social_account_id:
+        account = get_or_404(db, SocialAccount, payload.social_account_id)
+        if account.platform not in {payload.platform, "youtube" if payload.platform == "youtube" else payload.platform}:
+            raise HTTPException(status_code=422, detail="Social account platform does not match")
+    scheduled = bool(payload.scheduled_for and payload.scheduled_for > datetime.now(timezone.utc))
+    initial_status = "PENDING_APPROVAL"
+    if payload.mode == "EXPORT_ONLY" or payload.consent:
+        initial_status = "SCHEDULED" if scheduled else "QUEUED"
+    publication = Publication(
+        project_id=project.id,
+        social_account_id=payload.social_account_id,
+        platform=payload.platform,
+        mode=payload.mode,
+        status=initial_status,
+        scheduled_for=payload.scheduled_for,
+        consent_snapshot={"approved": payload.consent, "approved_at": datetime.now(timezone.utc).isoformat() if payload.consent else None},
+        metadata_json=payload.metadata,
+    )
+    db.add(publication)
+    db.flush()
+    if not payload.consent and payload.mode != "EXPORT_ONLY":
+        approval = ApprovalRequest(
+            project_id=project.id,
+            approval_type="PUBLICATION",
+            status="PENDING",
+            requested_payload={"publication_id": str(publication.id), "platform": payload.platform, "mode": payload.mode},
+        )
+        db.add(approval)
+        db.flush()
+        publication.approval_request_id = approval.id
+        db.commit()
+    elif publication.status == "QUEUED":
+        job = enqueue_job(
+            db,
+            job_type="PUBLISH_CONTENT",
+            payload={"publication_id": str(publication.id)},
+            idempotency_key=f"publish:{publication.id}",
+            queue="publishing",
+        )
+        db.commit()
+        dispatch_job(db, job)
+    else:
+        db.commit()
+    db.refresh(publication)
+    return db_payload(publication)
+
+
+@router.get("/publications")
+def list_publications(db: Session = Depends(get_db)) -> dict[str, Any]:
+    items = db.scalars(select(Publication).order_by(Publication.created_at.desc())).all()
+    return {"items": db_payload(items), "total": len(items)}
+
+
+@router.patch("/publications/{publication_id}")
+def update_publication(
+    publication_id: uuid.UUID,
+    payload: PublicationUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    publication = get_or_404(db, Publication, publication_id)
+    if publication.status in {"PUBLISHED", "UPLOADING", "PROCESSING"}:
+        raise HTTPException(status_code=409, detail="Active or completed publications cannot be rescheduled")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(publication, key, value)
+    db.commit()
+    db.refresh(publication)
+    return db_payload(publication)
+
+
+@router.get("/publications/{publication_id}/status")
+def publication_status(publication_id: uuid.UUID, poll: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+    publication = get_or_404(db, Publication, publication_id)
+    if poll and publication.status == "PROCESSING":
+        try:
+            return poll_publication_status(publication.id)
+        except (RuntimeError, httpx.HTTPError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+    return db_payload(publication)
+
+
+@router.post("/publications/{publication_id}/retry", status_code=202)
+def retry_publication(publication_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    publication = get_or_404(db, Publication, publication_id)
+    if publication.status not in {"FAILED", "QUEUED"}:
+        raise HTTPException(status_code=409, detail="Only failed or queued publications can be retried")
+    publication.status = "QUEUED"
+    job = enqueue_job(
+        db,
+        job_type="PUBLISH_CONTENT",
+        payload={"publication_id": str(publication.id)},
+        idempotency_key=f"publish:{publication.id}:retry:{datetime.now(timezone.utc).timestamp()}",
+        queue="publishing",
+    )
+    db.commit()
+    dispatch_job(db, job)
+    return {"id": publication.id, "status": "QUEUED"}
+
+
+@router.post("/analytics/sync", status_code=202)
+def sync_analytics(payload: AnalyticsSyncRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    ids = payload.publication_ids or [
+        item.id
+        for item in db.scalars(select(Publication).where(Publication.status == "PUBLISHED")).all()
+    ]
+    jobs = []
+    for publication_id in ids:
+        get_or_404(db, Publication, publication_id)
+        job = enqueue_job(
+            db,
+            job_type="SYNC_ANALYTICS",
+            payload={"publication_id": str(publication_id)},
+            idempotency_key=f"analytics:{publication_id}:{datetime.now(timezone.utc).date().isoformat()}",
+            queue="analytics",
+        )
+        jobs.append(job)
+    db.commit()
+    for job in jobs:
+        dispatch_job(db, job)
+    return {"job_ids": [str(job.id) for job in jobs], "count": len(jobs)}
+
+
+@router.get("/public-media/{grant_id}")
+def serve_public_media(grant_id: uuid.UUID, token: str, db: Session = Depends(get_db)) -> FileResponse:
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    grant = db.scalar(
+        select(PublicMediaGrant).where(
+            PublicMediaGrant.id == grant_id,
+            PublicMediaGrant.token_hash == token_hash,
+            PublicMediaGrant.status == "ACTIVE",
+        )
+    )
+    expires_at = grant.expires_at.replace(tzinfo=timezone.utc) if grant and grant.expires_at.tzinfo is None else grant.expires_at if grant else None
+    if not grant or not expires_at or expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=404, detail="Media grant is invalid or expired")
+    if grant.access_count >= 20:
+        grant.status = "RATE_LIMITED"
+        db.commit()
+        raise HTTPException(status_code=429, detail="Media grant access limit reached")
+    publication = get_or_404(db, Publication, grant.publication_id)
+    artifact = db.get(RenderArtifact, publication.render_artifact_id) if publication.render_artifact_id else None
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Media artifact is unavailable")
+    path = settings.render_root / artifact.storage_key
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Media artifact is missing")
+    grant.access_count += 1
+    grant.last_accessed_at = datetime.now(timezone.utc)
+    db.commit()
+    return FileResponse(path, media_type=artifact.content_type, headers={"Cache-Control": "private, max-age=60", "Content-Disposition": "inline"})
+
+
+@router.get("/public-media-grants/summary")
+def public_media_grants_summary(db: Session = Depends(get_db)) -> dict[str, int]:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    active = int(
+        db.scalar(
+            select(func.count())
+            .select_from(PublicMediaGrant)
+            .where(
+                PublicMediaGrant.status == "ACTIVE",
+                PublicMediaGrant.expires_at > now,
+            )
+        )
+        or 0
+    )
+    return {"active": active}
+
+
+@router.post("/product-intakes", status_code=202)
+def create_product_intake(payload: ProductIntakeCreate, db: Session = Depends(get_db)) -> dict[str, Any]:
+    intake = ProductIntake(source_url=str(payload.source_url), status="QUEUED")
+    db.add(intake)
+    db.flush()
+    job = enqueue_job(
+        db,
+        job_type="PRODUCT_INTAKE",
+        payload={"product_intake_id": str(intake.id)},
+        idempotency_key=f"product-intake:{intake.id}",
+        queue="intake",
+    )
+    db.commit()
+    db.refresh(intake)
+    dispatch_job(db, job)
+    return db_payload(intake)
+
+
+@router.get("/product-intakes/{intake_id}")
+def get_product_intake(intake_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return db_payload(get_or_404(db, ProductIntake, intake_id))
+
+
+@router.post("/product-intakes/{intake_id}/confirm")
+def confirm_product_intake(
+    intake_id: uuid.UUID,
+    payload: ProductIntakeConfirm,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    intake = get_or_404(db, ProductIntake, intake_id)
+    if intake.status != "AWAITING_CONFIRMATION":
+        raise HTTPException(status_code=409, detail="Product intake is not ready for confirmation")
+    intake.approved_claims = payload.approved_claims
+    intake.disallowed_claims = payload.disallowed_claims
+    intake.status = "CONFIRMED"
+    intake.confirmed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(intake)
+    return db_payload(intake)
+
+
+@router.patch("/storyboard-scenes/{scene_id}")
+def update_storyboard_scene(
+    scene_id: uuid.UUID, payload: SceneUpdate, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    scene = get_or_404(db, StoryboardScene, scene_id)
+    changes = payload.model_dump(exclude_unset=True)
+    if "asset_id" in changes and changes["asset_id"] is not None:
+        get_or_404(db, Asset, changes["asset_id"])
+    for key, value in changes.items():
+        setattr(scene, key, value)
+    storyboard = get_or_404(db, Storyboard, scene.storyboard_id)
+    scenes = db.scalars(
+        select(StoryboardScene)
+        .where(StoryboardScene.storyboard_id == storyboard.id)
+        .order_by(StoryboardScene.scene_number)
+    ).all()
+    storyboard.duration_seconds = sum(item.duration_seconds for item in scenes)
+    project = get_or_404(db, ContentProject, storyboard.project_id)
+    project.state = "ASSET_PREPARATION"
+    for render in db.scalars(
+        select(RenderJob).where(
+            RenderJob.project_id == project.id,
+            RenderJob.status.in_(["QUEUED", "PREPARING", "RENDERING", "VALIDATING", "RETRYING"]),
+        )
+    ).all():
+        render.status = "CANCELLED"
+        render.error_message = "Invalidated by storyboard edit"
+    db.commit()
+    db.refresh(scene)
+    return db_payload(scene)
+
+
+@router.post("/storyboard-scenes/{scene_id}/regenerate", status_code=202)
+def regenerate_storyboard_scene(scene_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    get_or_404(db, StoryboardScene, scene_id)
+    job = enqueue_job(
+        db,
+        job_type="REGENERATE_SCENE",
+        payload={"scene_id": str(scene_id)},
+        idempotency_key=f"regenerate-scene:{scene_id}:{datetime.now(timezone.utc).isoformat()}",
+        queue="media",
+    )
+    db.commit()
+    dispatch_job(db, job)
+    return {"job_id": str(job.id), "status": job.status}
 
 
 @router.get("/settings")
@@ -1010,6 +1648,11 @@ def generate_local_image(payload: LocalImageRequest, db: Session = Depends(get_d
         prompt=payload.prompt,
         width=payload.width,
         height=payload.height,
+        model_revision=settings.local_image_model_path.name,
+        generation_seed=payload.seed,
+        generation_settings={"width": payload.width, "height": payload.height, "steps": 2},
+        rights_status="APPROVED",
+        synthetic=True,
         cost=0,
     )
     db.add(asset)
@@ -1038,6 +1681,9 @@ def generate_local_speech(payload: LocalSpeechRequest, db: Session = Depends(get
         license="Piper generated voice; disclose synthetic narration",
         provider="local-piper",
         prompt=payload.text,
+        model_revision=settings.local_tts_model_path.name,
+        rights_status="APPROVED",
+        synthetic=True,
         cost=0,
     )
     db.add(asset)
@@ -1175,6 +1821,11 @@ def local_video_job(job_id: uuid.UUID, db: Session = Depends(get_db)) -> dict[st
             height=int(job.parameters.get("height", 0)) or None,
             duration_seconds=(float(job.parameters.get("frames", 0)) / float(job.parameters.get("fps", 24))) or None,
             tags=[f"comfy-prompt:{job.prompt_id}"],
+            model_revision=job.model,
+            generation_seed=int(job.parameters.get("seed", 0)) or None,
+            generation_settings=job.parameters,
+            rights_status="APPROVED",
+            synthetic=True,
             cost=0,
         )
         db.add(asset)
@@ -1194,7 +1845,6 @@ def codex_status() -> dict[str, Any]:
 @router.post("/codex/runs", status_code=202)
 def create_codex_run(
     payload: CodexPowerRequest,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     status = CodexPower().status()
@@ -1207,9 +1857,17 @@ def create_codex_run(
         command_metadata={"context": payload.context, "sandbox": "read-only", "operator_authorized": True},
     )
     db.add(run)
+    db.flush()
+    durable_job = enqueue_job(
+        db,
+        job_type="CODEX_RUN",
+        payload={"codex_run_id": str(run.id)},
+        idempotency_key=f"codex:{run.id}",
+        queue="codex",
+    )
     db.commit()
     db.refresh(run)
-    background_tasks.add_task(execute_codex_run, run.id)
+    dispatch_job(db, durable_job)
     return {"id": run.id, "status": run.status, "poll_url": f"/api/codex/runs/{run.id}"}
 
 

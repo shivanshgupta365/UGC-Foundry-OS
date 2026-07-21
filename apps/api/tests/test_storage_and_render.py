@@ -1,4 +1,5 @@
 import io
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,30 @@ def test_local_storage_hashes_and_blocks_traversal(tmp_path: Path):
 
 def test_ffmpeg_fallback_creates_valid_h264_aac(tmp_path: Path):
     output = tmp_path / "fallback.mp4"
-    _fallback_ffmpeg(output, duration=2, title="UGC Foundry smoke", width=270, height=480)
+    audio = tmp_path / "audible.wav"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=2",
+            "-ac",
+            "2",
+            str(audio),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    _fallback_ffmpeg(
+        output,
+        duration=2,
+        title="UGC Foundry smoke",
+        width=270,
+        height=480,
+        audio=audio,
+    )
     metadata = inspect_media(output)
     assert metadata["video_codec"] == "h264"
     assert metadata["audio_codec"] == "aac"

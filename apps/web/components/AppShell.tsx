@@ -14,6 +14,10 @@ const nav = [
   ['/assets', 'Asset library', '◫'],
   ['/renders', 'Render queue', '▶'],
   ['/automations', 'Automation studio', '⌘'],
+  ['/product-intake', 'Product URL intake', '↗'],
+  ['/calendar', 'Content calendar', '▦'],
+  ['/social-accounts', 'Social accounts', '◉'],
+  ['/publications', 'Publishing', '⇧'],
   ['/analytics', 'Learning loop', '∿'],
   ['/settings', 'System & models', '⚙'],
 ];

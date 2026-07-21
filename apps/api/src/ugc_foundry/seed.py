@@ -326,13 +326,13 @@ def ensure_seeded() -> None:
                 ProviderConfiguration(
                     name="Codex Power Mode",
                     provider_type="codex-cli",
-                    enabled=True,
+                    enabled=False,
                     base_url="local://codex-cli",
                     capabilities=["campaign_strategy", "research_brief", "creative_review", "winner_variations"],
                     config={
-                        "locality": "HYBRID",
-                        "paid": "ChatGPT plan or Codex credits",
-                        "operator_opt_in": True,
+                        "locality": "DEVELOPMENT_TOOLING",
+                        "paid": "Not part of production runtime",
+                        "operator_opt_in": False,
                         "sandbox": "read-only",
                         "default_provider": False,
                     },
@@ -344,8 +344,8 @@ def ensure_seeded() -> None:
             [
                 FeatureFlag(key="direct_social_publishing", enabled=False, description="Requires explicit operator opt-in"),
                 FeatureFlag(key="paid_avatar_provider", enabled=False, description="No vendor selected"),
-                FeatureFlag(key="codex_power_mode", enabled=True, description="Opt-in local Codex CLI strategy layer"),
-                ApplicationSetting(key="provider_mode", value={"mode": "LOCAL_FIRST"}),
+                FeatureFlag(key="codex_power_mode", enabled=False, description="Development tooling only"),
+                ApplicationSetting(key="provider_mode", value={"mode": "LOCAL_ONLY"}),
                 ApplicationSetting(key="budgets", value={"daily_usd": 10, "project_usd": 5}),
                 AutomationRule(
                     name="Replenish campaign backlog",

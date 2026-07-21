@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - run: python -m venv apps/api/.venv
+      - run: apps/api/.venv/bin/python -m pip install -e 'apps/api[dev]'
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Fresh migration
+        working-directory: apps/api
+        run: |
+          DATABASE_URL=sqlite:////tmp/ugc-foundry-ci.db .venv/bin/alembic upgrade head
+          DATABASE_URL=sqlite:////tmp/ugc-foundry-ci.db .venv/bin/alembic current
+      - name: Validate model manifest
+        run: python -m json.tool config/model-manifest.json >/dev/null

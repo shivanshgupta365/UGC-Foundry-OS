@@ -9,8 +9,6 @@ description = "FastAPI domain and orchestration service for UGC Foundry OS"
 requires-python = ">=3.11"
 dependencies = [
   "alembic>=1.14,<2",
-  "boto3>=1.35,<2",
-  "dramatiq[redis]>=1.17,<2",
   "fastapi>=0.115,<1",
   "httpx>=0.28,<1",
   "keyring>=25,<26",
@@ -19,7 +17,6 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "pydantic-settings>=2.7,<3",
   "python-multipart>=0.0.20,<1",
-  "redis>=5.2,<6",
   "sqlalchemy>=2.0,<3",
   "uvicorn[standard]>=0.34,<1"
 ]

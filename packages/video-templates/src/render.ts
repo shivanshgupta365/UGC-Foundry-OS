@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {readFileSync, renameSync, rmSync} from 'node:fs';
+import {readFileSync, rmSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {bundle} from '@remotion/bundler';
 import {renderMedia, selectComposition} from '@remotion/renderer';
@@ -9,14 +9,17 @@ const value = (flag: string, fallback?: string) => {const index = process.argv.i
 const input = value('--input');
 const output = value('--output');
 if (!input || !output) throw new Error('Usage: render --input props.json --output video.mp4 [--width 1080 --height 1920]');
+const publicDir = value('--public-dir');
+const audio = value('--audio');
+if (!audio) throw new Error('A real narration/audio mix is required. Pass --audio <path>.');
 const props = JSON.parse(readFileSync(input, 'utf8')) as VideoProps;
 const width = Number(value('--width', '1080'));
 const height = Number(value('--height', '1920'));
-const serveUrl = await bundle({entryPoint: resolve(import.meta.dirname, 'index.ts'), webpackOverride: (config) => config});
+const serveUrl = await bundle({entryPoint: resolve(import.meta.dirname, 'index.ts'), publicDir: publicDir ? resolve(publicDir) : null, webpackOverride: (config) => config});
 const selected = await selectComposition({serveUrl, id: props.templateId, inputProps: props});
 const silentVideo = resolve(`${output}.video.mp4`);
 const scale = width / selected.width;
 if (Math.round(selected.height * scale) !== height) throw new Error('Output dimensions must preserve the template aspect ratio');
 await renderMedia({composition: selected, scale, serveUrl, codec: 'h264', outputLocation: silentVideo, inputProps: props, pixelFormat: 'yuv420p', crf: 18});
-execFileSync('ffmpeg', ['-y', '-i', silentVideo, '-f', 'lavfi', '-i', `anullsrc=channel_layout=stereo:sample_rate=48000`, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-shortest', output], {stdio: 'inherit'});
+execFileSync('ffmpeg', ['-y', '-i', silentVideo, '-i', resolve(audio), '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-b:a', '128k', '-af', 'alimiter=limit=0.95', '-shortest', output], {stdio: 'inherit'});
 rmSync(silentVideo, {force: true});

@@ -6,6 +6,8 @@ node_modules/
 .turbo/
 dist/
 coverage/
+.coverage
+*.tsbuildinfo
 .pytest_cache/
 __pycache__/
 *.pyc
@@ -18,6 +20,8 @@ data/temp/*
 data/backups/*
 data/logs/*
 !data/**/.gitkeep
+output/*
+!output/playwright/
 output/playwright/*
 !output/playwright/.gitkeep
 apps/desktop/release/

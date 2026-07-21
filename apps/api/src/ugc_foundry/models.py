@@ -298,6 +298,16 @@ class Asset(RecordMixin, Base):
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
     cost: Mapped[float] = mapped_column(Float, default=0)
     reuse_count: Mapped[int] = mapped_column(Integer, default=0)
+    model_revision: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    generation_seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    generation_settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    rights_status: Mapped[str] = mapped_column(String(40), default="REVIEW_REQUIRED", index=True)
+    rights_reference: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    parent_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("assets.id"), nullable=True
+    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class RenderTemplate(RecordMixin, Base):
@@ -505,3 +515,302 @@ class UsageEvent(RecordMixin, Base):
     entity_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
     entity_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     properties: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class AutomationRecipe(RecordMixin, Base):
+    """A recurring, operator-owned content production definition."""
+
+    __tablename__ = "automation_recipes"
+    name: Mapped[str] = mapped_column(String(220))
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id"), index=True)
+    product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id"), index=True)
+    campaign_objective: Mapped[str] = mapped_column(String(160))
+    brief: Mapped[str] = mapped_column(Text, default="")
+    platforms: Mapped[list[str]] = mapped_column(JSON, default=list)
+    formats: Mapped[list[str]] = mapped_column(JSON, default=list)
+    hook_bank: Mapped[list[str]] = mapped_column(JSON, default=list)
+    variant_count: Mapped[int] = mapped_column(Integer, default=3)
+    variant_dimensions: Mapped[list[str]] = mapped_column(JSON, default=list)
+    provider_settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    cadence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    timezone: Mapped[str] = mapped_column(String(80), default="UTC")
+    approval_mode: Mapped[str] = mapped_column(String(40), default="APPROVAL_REQUIRED")
+    budget: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    connected_account_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    state: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AutomationRecipeRun(RecordMixin, Base):
+    __tablename__ = "automation_recipe_runs"
+    recipe_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("automation_recipes.id"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("content_projects.id"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(30), default="QUEUED", index=True)
+    trigger_type: Mapped[str] = mapped_column(String(40), default="MANUAL")
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    output_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    current_stage: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PipelineStageRun(RecordMixin, Base):
+    __tablename__ = "pipeline_stage_runs"
+    recipe_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("automation_recipe_runs.id"), index=True
+    )
+    stage_key: Mapped[str] = mapped_column(String(80))
+    sequence: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(180), unique=True)
+    input_hash: Mapped[str] = mapped_column(String(64))
+    output_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    output: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=1800)
+    error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (UniqueConstraint("recipe_run_id", "stage_key"),)
+
+
+class DurableJob(RecordMixin, Base):
+    __tablename__ = "durable_jobs"
+    queue: Mapped[str] = mapped_column(String(80), default="pipeline", index=True)
+    job_type: Mapped[str] = mapped_column(String(100), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="QUEUED", index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(180), unique=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    priority: Mapped[int] = mapped_column(Integer, default=100)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class JobAttempt(RecordMixin, Base):
+    __tablename__ = "job_attempts"
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("durable_jobs.id"), index=True)
+    attempt_number: Mapped[int] = mapped_column(Integer)
+    worker_id: Mapped[str] = mapped_column(String(160))
+    status: Mapped[str] = mapped_column(String(30), default="RUNNING")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    telemetry: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    __table_args__ = (UniqueConstraint("job_id", "attempt_number"),)
+
+
+class StageArtifact(RecordMixin, Base):
+    __tablename__ = "stage_artifacts"
+    stage_run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pipeline_stage_runs.id"), index=True)
+    artifact_type: Mapped[str] = mapped_column(String(80))
+    storage_key: Mapped[str] = mapped_column(String(500))
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class ApprovalRequest(RecordMixin, Base):
+    __tablename__ = "approval_requests"
+    recipe_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("automation_recipe_runs.id"), nullable=True, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("content_projects.id"), index=True)
+    approval_type: Mapped[str] = mapped_column(String(80), default="PUBLICATION")
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    requested_payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    decision_notes: Mapped[str] = mapped_column(Text, default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class NarrationTrack(RecordMixin, Base):
+    __tablename__ = "narration_tracks"
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("content_projects.id"), index=True)
+    asset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assets.id"), index=True)
+    voice_id: Mapped[str] = mapped_column(String(180))
+    script_text: Mapped[str] = mapped_column(Text)
+    duration_seconds: Mapped[float] = mapped_column(Float, default=0)
+    synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
+    model_revision: Mapped[str | None] = mapped_column(String(240), nullable=True)
+
+
+class CaptionTrack(RecordMixin, Base):
+    __tablename__ = "caption_tracks"
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("content_projects.id"), index=True)
+    narration_track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("narration_tracks.id"), index=True)
+    language: Mapped[str] = mapped_column(String(20), default="en")
+    words: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    cues: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    style: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class AudioMix(RecordMixin, Base):
+    __tablename__ = "audio_mixes"
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("content_projects.id"), index=True)
+    narration_track_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("narration_tracks.id"), index=True)
+    music_asset_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    sfx_asset_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    output_asset_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    mix_settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    loudness_report: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    silence_report: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class SocialAccount(RecordMixin, Base):
+    __tablename__ = "social_accounts"
+    platform: Mapped[str] = mapped_column(String(40), index=True)
+    external_account_id: Mapped[str] = mapped_column(String(240))
+    display_name: Mapped[str] = mapped_column(String(240))
+    token_reference: Mapped[str] = mapped_column(String(500))
+    refresh_token_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    capabilities: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(30), default="CONNECTED", index=True)
+    __table_args__ = (UniqueConstraint("platform", "external_account_id"),)
+
+
+class OAuthSession(RecordMixin, Base):
+    __tablename__ = "oauth_sessions"
+    platform: Mapped[str] = mapped_column(String(40), index=True)
+    state: Mapped[str] = mapped_column(String(180), unique=True, index=True)
+    code_verifier: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    redirect_uri: Mapped[str] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class Publication(RecordMixin, Base):
+    __tablename__ = "publications"
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("content_projects.id"), index=True)
+    social_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("social_accounts.id"), nullable=True, index=True
+    )
+    render_artifact_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("render_artifacts.id"), nullable=True
+    )
+    approval_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("approval_requests.id"), nullable=True
+    )
+    platform: Mapped[str] = mapped_column(String(40), index=True)
+    mode: Mapped[str] = mapped_column(String(40), default="EXPORT_ONLY")
+    status: Mapped[str] = mapped_column(String(40), default="PENDING_APPROVAL", index=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    consent_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    external_post_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    external_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PublicMediaGrant(RecordMixin, Base):
+    __tablename__ = "public_media_grants"
+    publication_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("publications.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    access_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PublishReceipt(RecordMixin, Base):
+    __tablename__ = "publish_receipts"
+    publication_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("publications.id"), index=True)
+    attempt_number: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(40))
+    provider_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    request_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    response_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (UniqueConstraint("publication_id", "attempt_number"),)
+
+
+class GenerationSnapshot(RecordMixin, Base):
+    __tablename__ = "generation_snapshots"
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("content_projects.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    hook_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("hooks.id"), nullable=True)
+    script_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("scripts.id"), nullable=True)
+    template_slug: Mapped[str] = mapped_column(String(160))
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("creator_profiles.id"), nullable=True)
+    voice_id: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    asset_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    model_settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    platform_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class AnalyticsSnapshot(RecordMixin, Base):
+    __tablename__ = "analytics_snapshots"
+    publication_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("publications.id"), index=True)
+    generation_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("generation_snapshots.id"), nullable=True, index=True
+    )
+    platform: Mapped[str] = mapped_column(String(40), index=True)
+    recorded_for: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
+    raw_metrics: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    normalized_metrics: Mapped[dict[str, float]] = mapped_column(JSON, default=dict)
+
+
+class ExperimentVariant(RecordMixin, Base):
+    __tablename__ = "experiment_variants"
+    experiment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("experiments.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("content_projects.id"), unique=True)
+    parent_variant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("experiment_variants.id"), nullable=True
+    )
+    generation_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("generation_snapshots.id"), nullable=True
+    )
+    mutation_axis: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    mutation_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
+
+
+class ProductIntake(RecordMixin, Base):
+    __tablename__ = "product_intakes"
+    source_url: Mapped[str] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    extracted: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    screenshots: Mapped[list[str]] = mapped_column(JSON, default=list)
+    discovered_asset_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    approved_claims: Mapped[list[str]] = mapped_column(JSON, default=list)
+    disallowed_claims: Mapped[list[str]] = mapped_column(JSON, default=list)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class TalentConsent(RecordMixin, Base):
+    __tablename__ = "talent_consents"
+    creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("creator_profiles.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    scope: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    evidence_reference: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ModelManifest(RecordMixin, Base):
+    __tablename__ = "model_manifests"
+    capability: Mapped[str] = mapped_column(String(80), index=True)
+    model_id: Mapped[str] = mapped_column(String(300))
+    revision: Mapped[str] = mapped_column(String(240))
+    checksum: Mapped[str] = mapped_column(String(128))
+    license: Mapped[str] = mapped_column(String(240))
+    source_url: Mapped[str] = mapped_column(String(1000))
+    local_path: Mapped[str] = mapped_column(String(1000))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (UniqueConstraint("model_id", "revision"),)

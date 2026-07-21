@@ -4,18 +4,18 @@ UGC Foundry OS is a localhost, single-operator system. Its domain model and API 
 
 ## Runtime map
 
-- `apps/web`: Next.js/TypeScript operator interface on `127.0.0.1:3000`.
-- `apps/api`: FastAPI, Pydantic, SQLAlchemy and Alembic on `127.0.0.1:8000`.
-- `apps/render-worker`: Dramatiq render worker. Inline execution remains available for simple local development.
-- `apps/scheduler`: PostgreSQL-polling automation evaluator. It may recommend or generate work; publishing is always operator-controlled.
+- `apps/web`: Next.js/TypeScript operator interface on an Electron-assigned loopback port.
+- `apps/api`: FastAPI, Pydantic, SQLAlchemy and Alembic on an Electron-assigned loopback port protected by a per-launch nonce.
+- `apps/render-worker`: SQLite-leased durable worker with heartbeats, retries, stage checkpoints and process-tree cancellation. Inline execution is test/development-only.
+- `apps/scheduler`: SQLite-backed recipe, publication, analytics and missed-run evaluator. Approval remains the default publishing boundary.
 - `packages/video-templates`: eight Remotion video compositions and five Remotion still compositions.
 - `apps/desktop`: Electron application supervisor and macOS DMG/ZIP plus Windows NSIS packaging. The renderer has no Node.js access, rejects permissions and opens non-local navigation in the system browser.
-- PostgreSQL/pgvector and Redis: Docker-only infrastructure, bound to localhost.
+- SQLite and local files: sole desktop persistence and media storage. Alembic/SQLAlchemy keep a future database-portability seam without adding a second runtime today.
 - FFmpeg/ffprobe, Remotion, llama.cpp, ComfyUI, Piper and faster-whisper: native processes so the host GPU is accessible.
 
 ## Generation routing
 
-`LOCAL_FIRST` is the default and means free local models are attempted first. If the local text server is not running, credential-free development falls back to a clearly labelled deterministic mock. There is no hidden paid fallback.
+`LOCAL_ONLY` is the desktop production default. Qwen/llama.cpp, SDXL, LTX-Video, Piper, faster-whisper, FFmpeg and Remotion run on the operator device. Development may use the clearly labelled deterministic mock, but desktop and production builds fail visibly when a required local worker is unavailable; there is no cloud generation fallback.
 
 | Capability | Default local implementation | Contract fallback |
 | --- | --- | --- |
@@ -25,23 +25,22 @@ UGC Foundry OS is a localhost, single-operator system. Its domain model and API 
 | Video generation | LTX-Video 2B distilled FP8 via ComfyUI | Licensed/uploaded footage or deterministic mock |
 | Speech to text | faster-whisper-small.en | Deterministic mock |
 | Text to speech | Piper en_US-lessac-medium | Deterministic mock |
-| Strategy power-up | Codex CLI, operator-triggered | Not required |
+| Strategy power-up | Local Qwen workflow | Deterministic mock in development |
 
-OpenAI and FastRouter adapters remain optional and disabled until the operator explicitly configures them.
+Cloud generation is not part of the production runtime. Codex remains repository development tooling only.
 
 ## Safety boundaries
 
 - UUID storage keys, SHA-256 duplicate detection, atomic promotion and canonical-path validation protect local media.
 - Credentials are held by macOS Keychain or Windows Credential Manager; the database stores opaque references.
-- Research URLs are data, not automatically fetched by the current release. Any future fetcher must retain the SSRF allow/deny boundary.
+- Product intake validates every redirect target, blocks private/local destinations and streams within a strict byte limit before parsing.
 - Subprocesses are argument arrays. User text never becomes a shell command.
-- Codex Power Mode uses `codex exec --ephemeral --sandbox read-only` inside an empty, app-owned directory.
-- Automation cannot publish. Direct social posting is not part of this release.
+- Quality and approval checks gate publishing. Platform restrictions degrade direct publishing to draft/export rather than bypassing policy.
 
 ## Persistence and recovery
 
-PostgreSQL is the browser/development store. The packaged desktop app uses a private SQLite database to remove the Docker dependency and runs jobs inline while retaining the same schemas and guarded domain transitions. Cost and audit records are append-only. Render state persists with heartbeats, requeues interrupted work once, and stops after two failed attempts. Backup packages contain a database artifact, media archive, manifest and SHA-256 inventory.
+SQLite is the only development and packaged-desktop store. Durable jobs, stage attempts and artifact hashes persist before work is acknowledged; expired leases recover on restart and changed inputs invalidate only downstream stages. Cost, quality and audit records are append-only. Backup packages contain the SQLite database, local media archive, manifest and SHA-256 inventory.
 
 ## Desktop lifecycle
 
-Electron enforces one app instance, chooses fixed localhost-only ports, starts the platform-native PyInstaller API sidecar and standalone Next.js server, optionally starts the detected ComfyUI workspace, and waits for health before showing the window. Normal close, `SIGINT` and `SIGTERM` all stop managed children; a four-second deadline force-terminates a stuck process. FFmpeg and ffprobe ship with the app, while model weights remain in a separately managed model root.
+Electron enforces one app instance, chooses random loopback-only ports, generates a 256-bit bearer nonce, starts the platform-native PyInstaller API sidecar and standalone Next.js server, then starts llama.cpp, ComfyUI, the durable worker and scheduler. Normal close, cancellation, `SIGINT` and `SIGTERM` stop full managed process trees. FFmpeg and ffprobe ship with the app, while pinned model weights remain in a separately managed local model root.

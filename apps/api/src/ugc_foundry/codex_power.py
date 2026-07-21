@@ -72,10 +72,18 @@ class CodexPower:
                 "authenticated": False,
                 "detail": "Codex CLI is not installed",
             }
-        return _probe_codex(executable, self.settings.codex_cli_enabled)
+        status = _probe_codex(
+            executable,
+            self.settings.codex_cli_enabled and self.settings.app_env == "development",
+        )
+        if self.settings.app_env != "development":
+            status["detail"] = "Codex is repository development tooling, not a desktop runtime"
+        return status
 
     def run(self, task_type: str, prompt: str, context: dict[str, Any]) -> dict[str, Any]:
         status = self.status()
+        if self.settings.app_env != "development":
+            raise RuntimeError("Codex is not available in the desktop production runtime")
         if not self.settings.codex_cli_enabled:
             raise RuntimeError("Codex Power Mode is disabled")
         if not status.get("installed") or not status.get("authenticated"):

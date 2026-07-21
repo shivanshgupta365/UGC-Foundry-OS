@@ -30,19 +30,8 @@ foreach ($Line in Get-Content $ChecksumPath) {
   if ($Actual -ne $Expected) { throw "Checksum verification failed for $Artifact" }
 }
 
-$PostgresDump = Join-Path $SourceDirectory 'database.dump'
 $SqliteBackup = Join-Path $SourceDirectory 'database.sqlite'
-if (Test-Path $PostgresDump) {
-  $ComposeFile = Join-Path $RepoRoot 'docker-compose.yml'
-  $ContainerId = (& docker compose -f $ComposeFile ps -q postgres)
-  if (-not $ContainerId) { throw 'PostgreSQL is not running. Start Docker Compose before restoring this backup.' }
-  $ContainerDump = '/tmp/ugc-foundry-restore.dump'
-  & docker cp $PostgresDump "${ContainerId}:${ContainerDump}"
-  & docker compose -f $ComposeFile exec -T postgres dropdb -U ugc_foundry --if-exists ugc_foundry
-  & docker compose -f $ComposeFile exec -T postgres createdb -U ugc_foundry ugc_foundry
-  & docker compose -f $ComposeFile exec -T postgres pg_restore -U ugc_foundry -d ugc_foundry $ContainerDump
-  & docker compose -f $ComposeFile exec -T postgres rm -f $ContainerDump | Out-Null
-} elseif (Test-Path $SqliteBackup) {
+if (Test-Path $SqliteBackup) {
   $TargetDirectory = Split-Path -Parent $SqliteTarget
   New-Item -ItemType Directory -Force -Path $TargetDirectory | Out-Null
   $RestoreTemporary = "$SqliteTarget.restore-temp"

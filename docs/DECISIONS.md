@@ -1,29 +1,33 @@
-# Decisions
+# Architecture decisions
 
-## ADR-001 — Local-first is a product guarantee
+## ADR-001 — Desktop-only production runtime
 
-Free open/local models are the default for every generation capability. Cloud adapters are optional and visibly marked. Mock output remains explicitly labelled and never masquerades as a real provider result.
+Electron is the product control plane. There is no hosted scheduler or persistent cloud media store. SQLite and local files remain authoritative.
 
-## ADR-002 — Lightweight LTX instead of LTX-2.3
+## ADR-002 — Local-only generation
 
-The operator target is an RTX 4060 with 8 GB VRAM and 16 GB system RAM. LTX-2.3 requires materially more memory, so the installed video model is LTX-Video 2B 0.9.8 distilled FP8. Operator-uploaded licensed footage remains a first-class path.
+Qwen/llama.cpp, SDXL, LTX-Video, Piper and faster-whisper are the production generation stack. Development may use a clearly labelled deterministic mock. Codex is development tooling, not a product dependency.
 
-## ADR-003 — Codex is an opt-in workflow quality layer
+## ADR-003 — Durable checkpointed work
 
-Codex CLI may improve named stages using the operator's ChatGPT sign-in. It is exposed as a dedicated pipeline monitor, not a chat surface. It is not the default generator and cannot silently spend credits. Every task is operator-initiated, schema-validated, ephemeral, read-only, sandboxed and persisted with provenance; deterministic app code applies the returned changes.
+Every automation stage is a leased SQLite job with an idempotency key, attempt, heartbeat, timeout and artifact hashes. Recovery resumes the failed stage instead of restarting the campaign.
 
-## ADR-004 — Render artifacts are evidence
+## ADR-004 — Quality evidence, not scores
 
-A render job is not complete when a process exits. Completion requires an atomic output, ffprobe-verified dimensions/codecs/audio, a thumbnail and a persisted quality result.
+PASS/WARN/BLOCK checks and their evidence decide render/publishing eligibility. File validity alone never produces a quality claim.
 
-## ADR-005 — Automation recommends but does not publish
+## ADR-005 — Approval is the default boundary
 
-The scheduler may create work and recommendations, but publishing always requires a separate operator decision. Direct social publishing is intentionally absent.
+Export, draft and direct are separate modes. Direct publication requires an explicit approval and consent snapshot by default. Provider restrictions degrade to draft or export.
 
-## ADR-006 — Desktop packages supervise native local services
+## ADR-006 — Temporary public transport only
 
-The stable desktop surface is Electron around the same Next.js/FastAPI product, not a second product implementation. It supervises native sidecars on localhost, uses an app-private SQLite database, ships FFmpeg, and keeps the renderer sandboxed. This preserves the verified browser workflow while removing Docker and terminal setup for daily operation.
+Media stays local. A single approved artifact can receive a short-lived, one-time, tokenized HTTPS grant only when a platform must fetch it, after which the grant and tunnel close.
 
-## ADR-007 — Model weights are installed once, outside application releases
+## ADR-007 — Controlled learning
 
-The local stack is approximately 20 GB. Installers discover an operator-managed model root instead of bundling weights, so upgrades remain hundreds of megabytes and do not duplicate models. Readiness is verified per capability in the UI.
+Winners require comparable platform/objective/window samples and thresholds. Each generated child mutates one axis, records parent lineage and is rejected when its creative fingerprint duplicates existing work.
+
+## ADR-008 — Reproducible native release
+
+Model revisions/checksums/licenses, Python/Node lockfiles, migrations and CI are versioned. Native installers are built and tested on their target OS; Windows RTX 4060 proof is a release gate, not inferred from macOS.

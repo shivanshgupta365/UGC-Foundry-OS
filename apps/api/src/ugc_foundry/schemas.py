@@ -305,7 +305,7 @@ class PipelineRunCreate(BaseModel):
     project_id: uuid.UUID
     run_type: Literal["FULL_PIPELINE", "IMPROVE_STAGE"] = "FULL_PIPELINE"
     operator_input: str = Field(default="Build the strongest credible version for the linked campaign.", min_length=10, max_length=8000)
-    use_codex: bool = True
+    use_codex: bool = False
     quality_target: Literal["DRAFT", "POLISHED", "CAMPAIGN_READY"] = "POLISHED"
     render_quality: Literal["PREVIEW", "FINAL"] = "PREVIEW"
     improvement_stages: list[Literal["STRATEGY", "HOOK", "SCRIPT", "STORYBOARD", "MEDIA", "RENDER", "METADATA"]] = Field(
@@ -365,3 +365,90 @@ class PostRenderRequest(BaseModel):
         "story-sequence",
     ] = "educational-carousel"
     slide_count: int = Field(default=7, ge=6, le=10)
+
+
+class AutomationRecipeCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=220)
+    brand_id: uuid.UUID
+    product_id: uuid.UUID
+    campaign_objective: str = Field(min_length=2, max_length=160)
+    brief: str = Field(default="", max_length=12000)
+    platforms: list[Literal["tiktok", "instagram", "youtube"]] = Field(min_length=1)
+    formats: list[str] = Field(default_factory=lambda: ["vertical-video"], min_length=1)
+    hook_bank: list[str] = Field(default_factory=list)
+    variant_count: int = Field(default=3, ge=1, le=20)
+    variant_dimensions: list[Literal["hook", "cta", "opening_frame", "asset", "voice", "duration", "format"]] = Field(
+        default_factory=lambda: ["hook", "opening_frame", "cta"]
+    )
+    provider_settings: dict[str, Any] = Field(default_factory=lambda: {"mode": "LOCAL_ONLY"})
+    cadence: dict[str, Any] = Field(default_factory=lambda: {"type": "MANUAL", "missed_run": "WITHIN_GRACE"})
+    timezone: str = "UTC"
+    approval_mode: Literal["EXPORT_ONLY", "PLATFORM_DRAFT", "APPROVAL_REQUIRED"] = "APPROVAL_REQUIRED"
+    budget: dict[str, Any] = Field(default_factory=lambda: {"max_runtime_minutes": 180, "max_cost_usd": 0})
+    connected_account_ids: list[uuid.UUID] = Field(default_factory=list)
+    next_run_at: datetime | None = None
+
+
+class AutomationRecipeUpdate(BaseModel):
+    state: Literal["ACTIVE", "PAUSED", "PAUSED_FAILURE"] | None = None
+    cadence: dict[str, Any] | None = None
+    timezone: str | None = None
+    next_run_at: datetime | None = None
+
+
+class ApprovalDecision(BaseModel):
+    decision: Literal["APPROVED", "REJECTED"]
+    notes: str = Field(default="", max_length=4000)
+
+
+class PublicationCreate(BaseModel):
+    project_id: uuid.UUID
+    social_account_id: uuid.UUID | None = None
+    platform: Literal["tiktok", "instagram", "youtube"]
+    mode: Literal["EXPORT_ONLY", "DRAFT", "DIRECT"] = "EXPORT_ONLY"
+    scheduled_for: datetime | None = None
+    consent: bool = False
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class PublicationUpdate(BaseModel):
+    scheduled_for: datetime | None = None
+    status: Literal["SCHEDULED", "CANCELLED", "PENDING_APPROVAL"] | None = None
+
+
+class SceneUpdate(BaseModel):
+    scene_number: int | None = Field(default=None, ge=1)
+    duration_seconds: float | None = Field(default=None, ge=0.25, le=180)
+    narration: str | None = Field(default=None, max_length=4000)
+    on_screen_text: str | None = Field(default=None, max_length=180)
+    visual_description: str | None = Field(default=None, max_length=4000)
+    asset_id: uuid.UUID | None = None
+    camera_motion: str | None = Field(default=None, max_length=80)
+    transition: str | None = Field(default=None, max_length=80)
+    config: dict[str, Any] | None = None
+
+
+class ProductIntakeCreate(BaseModel):
+    source_url: HttpUrl
+
+
+class ProductIntakeConfirm(BaseModel):
+    approved_claims: list[str] = Field(default_factory=list)
+    disallowed_claims: list[str] = Field(default_factory=list)
+
+
+class AnalyticsSyncRequest(BaseModel):
+    publication_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class ExperimentAnalysisRequest(BaseModel):
+    min_views: int = Field(default=1000, ge=1)
+    min_observation_hours: int = Field(default=24, ge=0, le=2160)
+
+
+class ExperimentNextBatchRequest(BaseModel):
+    count: int = Field(default=3, ge=1, le=12)
+    mutation_axes: list[Literal["hook", "cta", "opening_frame", "asset", "voice", "duration", "format"]] = Field(
+        default_factory=lambda: ["hook", "opening_frame", "cta"],
+        min_length=1,
+    )

@@ -1,7 +1,11 @@
 import json
+import os
 import shutil
+import signal
 import subprocess
+import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -10,15 +14,15 @@ from sqlalchemy import select
 
 from .config import REPO_ROOT, get_settings
 from .database import SessionLocal
+from .media_pipeline import build_render_manifest, prepare_project_media
 from .models import (
     ContentProject,
-    QualityCheck,
     RenderArtifact,
     RenderJob,
     Script,
     Storyboard,
-    StoryboardScene,
 )
+from .quality_gates import persist_quality_check, post_render_quality, pre_render_quality
 
 RENDER_STATES = {
     "QUEUED": {"PREPARING", "CANCELLED"},
@@ -40,18 +44,83 @@ def _set_status(job: RenderJob, status: str, progress: float) -> None:
     job.worker_heartbeat_at = datetime.now(timezone.utc)
 
 
-def _run(command: list[str], timeout: int = 1800) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+def _render_dimensions(project: ContentProject, quality: str) -> tuple[int, int]:
+    """Return a platform-native canvas instead of resizing one vertical master."""
+    scale = 0.5 if quality == "PREVIEW" else 1.0
+    content_format = project.format.lower()
+    platform = project.platform.lower()
+    if platform == "instagram" and any(token in content_format for token in ("feed", "post", "carousel")):
+        width, height = (1080, 1350)
+    elif platform == "youtube" and "thumbnail" in content_format:
+        width, height = (1280, 720)
+    elif any(token in content_format for token in ("landscape", "16:9")):
+        width, height = (1920, 1080)
+    elif any(token in content_format for token in ("square", "1:1")):
+        width, height = (1080, 1080)
+    else:
+        width, height = (1080, 1920)
+    return max(2, int(width * scale)), max(2, int(height * scale))
+
+
+def _terminate_process_tree(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=5)
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def _run(
+    command: list[str],
+    timeout: int = 1800,
+    cancel_check: Callable[[], bool] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    started = time.monotonic()
+    process = subprocess.Popen(
         command,
         cwd=get_settings().resource_root,
-        check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout,
+        start_new_session=os.name != "nt",
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
     )
+    while process.poll() is None:
+        if cancel_check and cancel_check():
+            _terminate_process_tree(process)
+            raise RuntimeError("Render cancelled by operator")
+        if time.monotonic() - started > timeout:
+            _terminate_process_tree(process)
+            raise subprocess.TimeoutExpired(command, timeout)
+        time.sleep(0.25)
+    stdout, stderr = process.communicate()
+    completed = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    return completed
 
 
-def _fallback_ffmpeg(output: Path, duration: float, title: str, width: int, height: int) -> None:
+def _fallback_ffmpeg(
+    output: Path,
+    duration: float,
+    title: str,
+    width: int,
+    height: int,
+    audio: Path,
+) -> None:
     escaped_title = title.replace("'", "").replace(":", "-")[:90]
     font = next(
         (
@@ -78,10 +147,9 @@ def _fallback_ffmpeg(output: Path, duration: float, title: str, width: int, heig
         "lavfi",
         "-i",
         f"color=c=0x11120F:s={width}x{height}:r=30:d={duration}",
-        "-f",
-        "lavfi",
-        "-i",
-        f"sine=frequency=160:sample_rate=48000:duration={duration}",
+    ]
+    command.extend(["-i", str(audio)])
+    command.extend([
         "-vf",
         drawtext,
         "-c:v",
@@ -94,7 +162,7 @@ def _fallback_ffmpeg(output: Path, duration: float, title: str, width: int, heig
         "128k",
         "-shortest",
         str(output),
-    ]
+    ])
     try:
         _run(command)
     except subprocess.CalledProcessError:
@@ -149,39 +217,28 @@ def render_job(job_id: uuid.UUID) -> RenderJob:
                 raise RuntimeError("Project requires a script and storyboard before rendering")
             script = db.get(Script, project.current_script_id)
             storyboard = db.get(Storyboard, project.storyboard_id)
-            scenes = db.scalars(
-                select(StoryboardScene)
-                .where(StoryboardScene.storyboard_id == storyboard.id)
-                .order_by(StoryboardScene.scene_number)
-            ).all()
-            width = 540 if job.quality == "PREVIEW" else 1080
-            height = 960 if job.quality == "PREVIEW" else 1920
+            if not script or not storyboard:
+                raise RuntimeError("Project script or storyboard could not be loaded")
+
+            def cancelled() -> bool:
+                db.refresh(job)
+                return job.status == "CANCELLED"
+
+            prepare_project_media(db, project, cancel_check=cancelled)
+            quality = pre_render_quality(db, project)
+            persist_quality_check(db, project, quality, render_job_id=job.id)
+            db.commit()
+            if quality["status"] == "BLOCK":
+                raise RuntimeError("Pre-render quality gate blocked the render")
+            width, height = _render_dimensions(project, job.quality)
             duration = float(job.config.get("duration_seconds") or storyboard.duration_seconds or 30)
-            props = {
-                "templateId": job.config.get("template_slug", "ugc-problem-solution"),
-                "title": script.title,
-                "hook": next((section["text"] for section in script.sections if section["name"] == "Hook"), script.title),
-                "cta": script.cta,
-                "disclosure": "Synthetic or dramatized demonstration" if project.content_declaration != "REAL_TESTIMONIAL" else "Real testimonial - evidence linked",
-                "durationSeconds": duration,
-                "brand": {
-                    "primary": "#F2FF74",
-                    "background": "#11120F",
-                    "surface": "#F4F1E8",
-                    "accent": "#FF6B4A",
-                },
-                "scenes": [
-                    {
-                        "durationSeconds": scene.duration_seconds,
-                        "narration": scene.narration,
-                        "onScreenText": scene.on_screen_text,
-                        "visualDescription": scene.visual_description,
-                        "cameraMotion": scene.camera_motion,
-                        "transition": scene.transition,
-                    }
-                    for scene in scenes
-                ],
-            }
+            props, public_dir, audio_path = build_render_manifest(
+                db,
+                project,
+                job_id=job.id,
+                template_slug=job.config.get("template_slug", "ugc-problem-solution"),
+                duration_seconds=duration,
+            )
             props_path = settings.temp_root / f"{job.id}.json"
             props_path.write_text(json.dumps(props), encoding="utf-8")
             output = settings.render_root / f"{job.id}.mp4"
@@ -206,10 +263,17 @@ def render_job(job_id: uuid.UUID) -> RenderJob:
                         str(width),
                         "--height",
                         str(height),
-                    ]
+                        "--public-dir",
+                        str(public_dir),
+                        "--audio",
+                        str(audio_path),
+                    ],
+                    cancel_check=cancelled,
                 )
             else:
-                _fallback_ffmpeg(output, duration, script.title, width, height)
+                if settings.app_env in {"desktop", "production"}:
+                    raise RuntimeError("Remotion/pnpm runtime is required for production rendering")
+                _fallback_ffmpeg(output, duration, script.title, width, height, audio_path)
 
             if job.status == "CANCELLED":
                 output.unlink(missing_ok=True)
@@ -219,10 +283,15 @@ def render_job(job_id: uuid.UUID) -> RenderJob:
             _set_status(job, "VALIDATING", 0.88)
             db.commit()
             metadata = inspect_media(output)
-            if metadata["width"] != width or metadata["height"] != height:
-                raise RuntimeError("Rendered media dimensions do not match the render specification")
-            if metadata["video_codec"] != "h264" or metadata["audio_codec"] != "aac":
-                raise RuntimeError("Rendered media must contain H.264 video and AAC audio")
+            post_quality = post_render_quality(
+                output,
+                expected_width=width,
+                expected_height=height,
+                expected_duration=duration,
+            )
+            persist_quality_check(db, project, post_quality, render_job_id=job.id)
+            if post_quality["status"] == "BLOCK":
+                raise RuntimeError("Post-render quality gate blocked the artifact")
 
             thumbnail = settings.render_root / f"{job.id}-cover.jpg"
             _run(["ffmpeg", "-y", "-ss", "1", "-i", str(output), "-frames:v", "1", str(thumbnail)], timeout=120)
@@ -242,22 +311,23 @@ def render_job(job_id: uuid.UUID) -> RenderJob:
                         content_type="image/jpeg",
                         metadata_json={"width": width, "height": height},
                     ),
-                    QualityCheck(
-                        project_id=project.id,
-                        render_job_id=job.id,
-                        status="PASS",
-                        score=100,
-                        issues=[],
-                    ),
                 ]
             )
             _set_status(job, "COMPLETED", 1)
             project.state = "REVIEW"
             props_path.unlink(missing_ok=True)
+            shutil.rmtree(settings.temp_root / f"render-{job.id}", ignore_errors=True)
             db.commit()
             db.refresh(job)
             return job
         except Exception as error:
+            db.refresh(job)
+            if job.status == "CANCELLED":
+                (settings.render_root / f"{job.id}.mp4").unlink(missing_ok=True)
+                (settings.temp_root / f"{job.id}.json").unlink(missing_ok=True)
+                shutil.rmtree(settings.temp_root / f"render-{job.id}", ignore_errors=True)
+                db.commit()
+                return job
             job.status = "FAILED"
             job.progress = min(job.progress, 0.95)
             job.error_code = type(error).__name__

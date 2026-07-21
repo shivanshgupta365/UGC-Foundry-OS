@@ -1,14 +1,33 @@
 # UGC Foundry OS
 
-UGC Foundry OS is a local-first content and go-to-market operating system for taking a product, audience problem, trend, or raw idea through strategy, scripting, storyboarding, media preparation, rendering, review, export, analytics, and learning.
+UGC Foundry OS is a desktop-only, end-to-end automation system for creating posts, TikToks, Instagram Reels and YouTube Shorts. One operator can manage many brands, turn a product URL into controlled creative variants, generate local media and audio, review quality evidence, approve publishing, import performance and generate the next batch from winners.
 
-The product is designed for one operator. It runs either as a browser development stack with PostgreSQL/Redis in Docker, or as a packaged Electron desktop application with a private SQLite database and managed native sidecars. Remotion, FFmpeg and local AI runtimes remain native so the host GPU is accessible.
+## Production architecture
 
-## Desktop application
+- Electron tray app supervises FastAPI, Next.js, llama.cpp, ComfyUI, the durable worker, scheduler and rendering subprocesses.
+- SQLite is the desktop source of truth. Every pipeline stage is checkpointed and recoverable.
+- Qwen/llama.cpp, SDXL, LTX-Video, Piper and faster-whisper are the only production generation runtimes.
+- FFmpeg and Remotion render real scene assets, narration, animated word captions, music and SFX.
+- Platform delivery supports export-only, platform draft and approval-gated direct publishing.
+- Tokens live in the OS keychain. Media stays local except for a short-lived one-time HTTPS grant when Instagram must fetch an approved artifact.
+- The API binds to a random loopback port and requires a per-launch 256-bit nonce.
 
-The verified Apple-silicon installer is [apps/desktop/release/UGC-Foundry-OS-0.1.0-arm64.dmg](apps/desktop/release/UGC-Foundry-OS-0.1.0-arm64.dmg), with hashes in [apps/desktop/release/SHA256SUMS](apps/desktop/release/SHA256SUMS). It starts and stops the API, production Next.js server and local ComfyUI runtime with the app, binds them only to `127.0.0.1`, and stores operator data under the operating-system application-data directory.
+Codex is development tooling and is not a production runtime dependency.
 
-Build installers from source on their native operating system:
+## Desktop development
+
+Requirements: Node.js 22+, pnpm 11.9, Python 3.11, FFmpeg/ffprobe and the local model stack.
+
+```bash
+cp .env.example .env
+make setup
+make models
+pnpm desktop:dev
+```
+
+The Electron tray app starts the private API and web server on random ports. Use its tray menu to open the workspace, pause/resume automation, inspect jobs and resource use, configure launch-at-login or shut down all child processes.
+
+Build native installers on their target operating system:
 
 ```bash
 pnpm desktop:mac
@@ -18,30 +37,28 @@ pnpm desktop:mac
 pnpm desktop:windows
 ```
 
-The Windows NSIS build is exercised by `.github/workflows/desktop-release.yml`; a Windows executable must be produced on a Windows runner because the Python API sidecar is platform-native. Local model weights remain external to the installer so a 20 GB model bundle is not duplicated on every app update.
+## Core acceptance path
 
-## Quick start
+1. Paste a product URL and confirm extracted product facts, media rights and approved/disallowed claims.
+2. Create a durable automation recipe with platforms, controlled variant axes, cadence, timezone, runtime budget and approval mode.
+3. Generate three distinct scripts/storyboards and assign real generated or uploaded scene media.
+4. Review per-scene crop, trim, focal point, duration, captions, narration and transitions.
+5. Generate Piper narration, align faster-whisper word timings and mix music/SFX with voice ducking and loudness normalization.
+6. Pass concrete pre/post render quality gates, review and approve.
+7. Export, send to platform draft or publish through an approved social account.
+8. Import normalized analytics and create a deduplicated child batch that mutates one axis from the winner.
 
-Requirements: Node.js 22+, pnpm 11+, Python 3.11+, Docker, FFmpeg, and ffprobe.
+## Validation
 
 ```bash
-cp .env.example .env
-make setup
-make dev
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+make render-smoke-test
+python3 scripts/setup/verify-models.py
 ```
 
-Open `http://127.0.0.1:3000`. API documentation is available at `http://127.0.0.1:8000/docs`.
+Model files are downloaded at pinned Hugging Face revisions and verified against [config/model-manifest.json](config/model-manifest.json). Check the included license notes before commercial distribution; SDXL and LTX carry conditions beyond permissive open-source licenses.
 
-Generation is free and local by default. Download Qwen3.5-4B, Qwen3 Embedding, SDXL Turbo, lightweight LTX-Video 2B, faster-whisper and Piper with `make models`. When a local runtime is offline, credential-free development uses deterministic mock output and labels it clearly. OpenAI and FastRouter are optional paid adapters only.
-
-Codex CLI powers the opt-in Automation Studio: a separate, durable workflow surface for structured strategy, hook, script, storyboard, media, render and metadata quality gates. It uses the operator's existing Codex/ChatGPT sign-in, runs read-only in an isolated folder, records scores and decisions, and never replaces the local model stack or becomes a chat interface.
-
-## Main operator flow
-
-1. Create or select a brand, audience, product, offer, campaign goal, funnel stage, platform, and format.
-2. Generate and score ideas, compare hooks, create a script, and build a storyboard.
-3. Assign licensed/uploaded or generated assets and narration.
-4. Render a preview, review compliance, approve, and render final media.
-5. Export a platform package, record results, and generate explainable recommendations.
-
-See [docs/operator-guide.md](docs/operator-guide.md), [docs/architecture.md](docs/architecture.md), [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), and [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
+See [docs/operator-guide.md](docs/operator-guide.md), [docs/architecture.md](docs/architecture.md), [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), and [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).

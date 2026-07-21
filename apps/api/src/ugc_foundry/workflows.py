@@ -13,6 +13,7 @@ from .models import (
     ContentIdea,
     ContentProject,
     CostEvent,
+    ExperimentVariant,
     Hook,
     Offer,
     PlatformVariant,
@@ -126,6 +127,9 @@ def generation_context(db: Session, project: ContentProject) -> dict[str, Any]:
     product = get_or_404(db, Product, campaign.product_id)
     audience = get_or_404(db, AudienceSegment, campaign.audience_id)
     offer = get_or_404(db, Offer, campaign.offer_id)
+    controlled_variant = db.scalar(
+        select(ExperimentVariant).where(ExperimentVariant.project_id == project.id)
+    )
     return {
         "campaign_id": str(campaign.id),
         "brand_id": str(campaign.brand_id),
@@ -143,6 +147,15 @@ def generation_context(db: Session, project: ContentProject) -> dict[str, Any]:
         "platform": project.platform,
         "format": project.format,
         "content_declaration": project.content_declaration,
+        "controlled_variant": (
+            {
+                "axis": controlled_variant.mutation_axis,
+                "value": controlled_variant.mutation_value,
+                "instruction": "Change only this creative axis; preserve the shared campaign strategy.",
+            }
+            if controlled_variant
+            else None
+        ),
         "requirements": {
             "duration_seconds": "25-40",
             "must_be_credible": True,

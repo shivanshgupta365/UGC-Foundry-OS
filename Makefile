@@ -1,13 +1,13 @@
 SHELL := /bin/sh
 
-.PHONY: setup dev api web worker scheduler codegen comfyui comfyui-install stop migrate seed test lint format build backup restore diagnostics render-smoke-test models desktop-dev desktop-mac desktop-windows
+.PHONY: setup dev api web worker scheduler codegen comfyui comfyui-install migrate seed test lint format build backup restore diagnostics render-smoke-test models desktop-dev desktop-mac desktop-windows
 
 setup:
 	pnpm install
 	cd apps/api && python3 -m venv .venv && .venv/bin/python -m pip install -e '.[dev,local-media]'
-	docker compose up -d postgres redis
 	$(MAKE) migrate
 	$(MAKE) seed
+	$(MAKE) comfyui-install
 
 models:
 	./scripts/setup/download-models.sh
@@ -19,8 +19,7 @@ comfyui:
 	./scripts/setup/start-comfyui.sh
 
 dev:
-	docker compose up -d postgres redis
-	pnpm dev
+	pnpm desktop:dev
 
 api:
 	cd apps/api && .venv/bin/uvicorn ugc_foundry.main:app --reload --host 127.0.0.1 --port 8000
@@ -36,9 +35,6 @@ scheduler:
 
 codegen:
 	./scripts/codegen/generate.sh
-
-stop:
-	docker compose stop
 
 migrate:
 	cd apps/api && .venv/bin/alembic upgrade head

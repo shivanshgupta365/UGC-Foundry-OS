@@ -1,27 +1,21 @@
 # Test results
 
-## 2026-07-20 updated macOS release candidate
+## 2026-07-22 implementation checkpoint
 
 | Check | Result |
 | --- | --- |
-| `ruff check apps/api/src apps/api/tests` | Pass |
-| `pytest` | Pass — 11 tests |
-| Web component tests | Pass — 4 assertions including media type routing |
-| `pnpm lint` / `pnpm typecheck` | Pass |
-| `pnpm build` | Pass — all 7 workspaces |
-| FastAPI health/dashboard/seed/models/Codex smoke | Pass |
-| Fresh database migration | Pass through `0002_pipeline_studio` |
-| Generated OpenAPI TypeScript client | Pass, including inline previews, tracked local-video jobs and Automation Studio |
-| Full Remotion/FFmpeg render matrix | Pass — 8 MP4 videos and 5 PNG posts |
-| Artifact quality | Pass — H.264/AAC, dimensions, duration, audio, thumbnail and manifest checks |
-| Browser media preview | Pass — image natural width 1080, video readyState 4, seven-slide post carousel and full-size modal |
-| Codex Automation Studio acceptance | Pass — real CLI sign-in, structured script gate score 94, six persisted stages, 30-second H.264/AAC render, compliance/approval and ZIP |
-| Backup/restore | Pass — record counts and artifact SHA-256 hashes preserved |
-| ComfyUI/LTX contract | Pass — server start, model discovery, 10 required node classes and API workflow validation |
-| Piper TTS | Pass — real 2.59-second WAV |
-| Updated packaged macOS cold start | Pass — API health/dashboard, main UI, Automation Studio API/page and private SQLite tables |
-| Packaged macOS shutdown | Pass — managed ports `32100`, `32101` and `8188` released |
-| DMG integrity | Pass — `hdiutil verify`, 394,799,934 bytes, SHA-256 `4c22b09ee61df6ec3c2b36684e322ef06909ec08f85bd552d84c3bed29dc99af` |
-| Windows NSIS workflow | Static/build-path validation complete; native run required on Windows |
+| Python Ruff + compileall | Pass |
+| Backend tests | Pass — 26 tests, including durable recovery, scheduling, nonce enforcement, quality blocking, caption timing, TikTok chunk planning and real FFmpeg narration/music/SFX mixing |
+| Web tests | Pass — 4 tests |
+| Video-template tests | Pass — 2 tests |
+| TypeScript typecheck | Pass — all 7 workspaces |
+| Fresh SQLite migration | Pass through `0003_production_pipeline`; 61 tables |
+| Model manifest integrity | Pass — all 8 pinned local runtime files match revision/checksum metadata in the approximately 20 GB model bundle |
+| Full monorepo lint/typecheck/test/build | Pass |
+| Remotion render smoke | Pass — 8 video templates with an audible audio fixture plus 5 post/carousel templates |
+| macOS desktop tray smoke | Pass from fresh user data — random ports, nonce-protected API, migrated database, dashboard, Automation Studio, worker, scheduler and clean shutdown |
+| Windows RTX 4060 production suite | Not run — release blocker |
+| Live TikTok upload/analytics | Not run — credentials/audit required |
+| Instagram/YouTube live publication | Not run — credentials/domain/app review required |
 
-Release artifacts and test evidence are under `apps/desktop/release`, `output/render-smoke`, `output/playwright`, `data/renders` and `data/exports`. The backend TestClient deprecation warning is upstream and does not affect runtime behavior.
+This file records evidence, not aspirations. The local macOS result does not certify external platform APIs, Windows GPU behavior, signed installers or an eight-hour soak.

@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from .api import router
 from .config import get_settings
+from .durable_jobs import recover_expired_jobs
 from .rendering import recover_stale_jobs
 from .schemas import ProblemDetails
 from .seed import ensure_seeded
@@ -24,8 +25,13 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_seeded()
-    recovered = recover_stale_jobs()
-    logger.info("UGC Foundry OS ready; recovered_jobs=%s", recovered)
+    recovered_renders = recover_stale_jobs()
+    recovered_jobs = recover_expired_jobs()
+    logger.info(
+        "UGC Foundry OS ready; recovered_renders=%s recovered_durable_jobs=%s",
+        recovered_renders,
+        recovered_jobs,
+    )
     yield
 
 
@@ -37,7 +43,8 @@ app = FastAPI(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:3000", "http://localhost:3000"],
+    allow_origins=[],
+    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost):\d+$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -48,6 +55,34 @@ app.add_middleware(
 async def request_context(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
     request.state.request_id = request_id
+    public_paths = {
+        "/api/health",
+    }
+    is_oauth_callback = request.url.path.startswith("/api/social-accounts/") and request.url.path.endswith(
+        "/oauth/callback"
+    )
+    is_public_grant = request.url.path.startswith("/api/public-media/")
+    if (
+        settings.api_bearer_nonce
+        and request.url.path.startswith("/api/")
+        and request.url.path not in public_paths
+        and not is_oauth_callback
+        and not is_public_grant
+    ):
+        supplied = request.headers.get("X-UGC-Foundry-Nonce")
+        if supplied != settings.api_bearer_nonce:
+            return JSONResponse(
+                {
+                    "type": "https://ugc-foundry.local/problems/unauthorized-loopback",
+                    "title": "Unauthorized local API request",
+                    "status": 401,
+                    "detail": "The desktop launch nonce is missing or invalid.",
+                    "instance": request.url.path,
+                    "request_id": request_id,
+                },
+                status_code=401,
+                media_type="application/problem+json",
+            )
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -74,6 +109,19 @@ app.include_router(router)
 
 
 def run() -> None:
+    import os
+
+    role = os.getenv("UGC_FOUNDRY_ROLE", "api").lower()
+    if role == "worker":
+        from .durable_jobs import worker_main
+
+        worker_main()
+        return
+    if role == "scheduler":
+        from .scheduler import main as scheduler_main
+
+        scheduler_main()
+        return
     import uvicorn
 
     uvicorn.run(app, host=settings.app_host, port=settings.api_port, reload=False)

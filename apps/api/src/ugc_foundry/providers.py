@@ -85,6 +85,25 @@ class MockProvider(AIProvider):
         product = context["product_name"]
         cta = context["cta"]
         content_format = context["format"]
+        variation = context.get("controlled_variant") or {}
+        variation_axis = variation.get("axis")
+        variation_value = variation.get("value")
+        primary_hook = (
+            str(variation_value)
+            if variation_axis == "hook" and variation_value
+            else "Stop rebuilding the same workflow from a blank page."
+        )
+        effective_cta = (
+            str(variation_value) if variation_axis == "cta" and variation_value else cta
+        )
+        opening_visual = {
+            "result-first-screen": "Open on the finished product result, then pull back to the workflow.",
+            "problem-montage": "Open on a rapid montage of repeated manual work and cluttered tabs.",
+            "creator-confession": "Creator at desk closes a cluttered document and looks directly to camera.",
+        }.get(
+            str(variation_value),
+            "Creator at desk closes a cluttered document and looks to camera.",
+        )
         bundle = GeneratedBundle(
             ideas=[
                 GeneratedIdea(
@@ -112,7 +131,7 @@ class MockProvider(AIProvider):
             hooks=[
                 GeneratedHook(
                     framework="pattern-interruption",
-                    text="If you do the same office task every week, you do not have a workload problem. You have a systems problem.",
+                    text=primary_hook,
                     scores={"clarity": 9.2, "specificity": 8.9, "curiosity": 9.1, "credibility": 9.3, "platform_fit": 9.0},
                 ),
                 GeneratedHook(
@@ -133,25 +152,25 @@ class MockProvider(AIProvider):
             ],
             script_title="Stop rebuilding the same work",
             script_sections=[
-                GeneratedSection(name="Hook", text="Stop rebuilding the same workflow from a blank page.", purpose="Pattern interruption"),
+                GeneratedSection(name="Hook", text=primary_hook, purpose="Pattern interruption"),
                 GeneratedSection(name="Problem", text=f"Every week, {pain.lower()} steals attention before the important work even starts.", purpose="Make the pain concrete"),
                 GeneratedSection(name="Failed alternative", text="Saving one more prompt does not fix it. The inputs, checks, and output format still live in your head.", purpose="Handle the common workaround"),
                 GeneratedSection(name="Demonstration", text=f"This {product} turns the whole job into a reusable sequence: add the source, run the steps, review the result, and save the finished workflow.", purpose="Demonstrate the product without unsupported outcomes"),
                 GeneratedSection(name="Benefit", text="The value is not magic. It is consistency: the next run starts from a working system instead of zero.", purpose="Credible outcome"),
-                GeneratedSection(name="CTA", text=cta, purpose="Conversion"),
+                GeneratedSection(name="CTA", text=effective_cta, purpose="Conversion"),
             ],
             storyboard=[
-                GeneratedScene(scene_number=1, duration_seconds=4, narration="Stop rebuilding the same workflow from a blank page.", on_screen_text="STOP STARTING FROM ZERO", visual_description="Creator at desk closes a cluttered document and looks to camera.", camera_motion="quick push-in", transition="hard cut"),
+                GeneratedScene(scene_number=1, duration_seconds=4, narration=primary_hook, on_screen_text="STOP STARTING FROM ZERO", visual_description=opening_visual, camera_motion="quick push-in", transition="hard cut"),
                 GeneratedScene(scene_number=2, duration_seconds=5, narration=f"Every week, {pain.lower()} steals attention before the important work starts.", on_screen_text="THE REPEAT-WORK TAX", visual_description="Fast montage of copied notes, tabs, and repetitive checklists.", camera_motion="handheld crop moves", transition="whip"),
                 GeneratedScene(scene_number=3, duration_seconds=5, narration="Saving one more prompt does not fix a workflow that only exists in your head.", on_screen_text="A PROMPT IS NOT A SYSTEM", visual_description="Prompt document on screen with disconnected steps highlighted.", camera_motion="screen zoom", transition="cut"),
                 GeneratedScene(scene_number=4, duration_seconds=7, narration=f"The {product} puts the inputs, steps, checks, and final format into one reusable sequence.", on_screen_text="INPUT → RUN → REVIEW → REUSE", visual_description="Product screen demonstration with four workflow stages.", camera_motion="guided cursor zoom", transition="match cut"),
                 GeneratedScene(scene_number=5, duration_seconds=5, narration="The next run starts from a working system instead of zero.", on_screen_text="RUN IT AGAIN. BETTER.", visual_description="Clean before-and-after comparison of old and new workflow.", camera_motion="split-screen reveal", transition="wipe"),
-                GeneratedScene(scene_number=6, duration_seconds=4, narration=cta, on_screen_text=cta.upper(), visual_description="Product pack and CTA card with disclosure line.", camera_motion="slow push-in", transition="fade"),
+                GeneratedScene(scene_number=6, duration_seconds=4, narration=effective_cta, on_screen_text=effective_cta.upper(), visual_description="Product pack and CTA card with disclosure line.", camera_motion="slow push-in", transition="fade"),
             ],
             platform_metadata={
-                "Instagram": {"caption": f"Your recurring work needs a system, not another blank document. {cta}", "hashtags": ["#AIWorkflow", "#ProductivitySystems", "#FutureOfWork"], "alt_text": "A creator demonstrates turning a repetitive office task into a reusable AI workflow."},
-                "TikTok": {"caption": f"A prompt is not a system. {cta}", "hashtags": ["#WorkTok", "#AITools", "#Workflow"]},
-                "YouTube Shorts": {"title": "Stop rebuilding the same office workflow", "description": f"A practical before-and-after workflow demonstration. {cta}", "hashtags": ["#Shorts", "#AI", "#Productivity"]},
+                "Instagram": {"caption": f"Your recurring work needs a system, not another blank document. {effective_cta}", "hashtags": ["#AIWorkflow", "#ProductivitySystems", "#FutureOfWork"], "alt_text": "A creator demonstrates turning a repetitive office task into a reusable AI workflow."},
+                "TikTok": {"caption": f"A prompt is not a system. {effective_cta}", "hashtags": ["#WorkTok", "#AITools", "#Workflow"]},
+                "YouTube Shorts": {"title": "Stop rebuilding the same office workflow", "description": f"A practical before-and-after workflow demonstration. {effective_cta}", "hashtags": ["#Shorts", "#AI", "#Productivity"]},
             },
         )
         return ProviderResult(
@@ -307,7 +326,7 @@ class ProviderRouter:
 
     def resolve(self, capability: str = "structured") -> AIProvider:
         mode = self.settings.provider_mode.upper()
-        if mode == "LOCAL_FIRST" and self.settings.local_text_model:
+        if mode in {"LOCAL_ONLY", "LOCAL_FIRST"} and self.settings.local_text_model:
             return LocalOpenAIProvider(self.settings)
         fastrouter_key = self.secrets.get("fastrouter") or self.settings.fastrouter_api_key
         openai_key = self.secrets.get("openai") or self.settings.openai_api_key
@@ -325,6 +344,11 @@ class ProviderRouter:
             return provider.generate_bundle(context)
         except Exception:
             if isinstance(provider, MockProvider):
+                raise
+            if self.settings.provider_mode.upper() == "LOCAL_ONLY" and self.settings.app_env in {
+                "desktop",
+                "production",
+            }:
                 raise
             # One explicit repair/fallback attempt. The result remains labelled MOCK.
             return MockProvider().generate_bundle(context)

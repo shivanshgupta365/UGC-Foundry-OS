@@ -18,11 +18,10 @@ class Settings(BaseSettings):
     app_host: str = "127.0.0.1"
     api_port: int = 8000
     database_url: str = f"sqlite:///{REPO_ROOT / 'data/ugc_foundry.db'}"
-    redis_url: str = "redis://127.0.0.1:6379/0"
     data_root: Path = REPO_ROOT / "data"
     resource_root: Path = REPO_ROOT
-    inline_jobs: bool = True
-    provider_mode: str = "LOCAL_FIRST"
+    inline_jobs: bool = False
+    provider_mode: str = "LOCAL_ONLY"
 
     openai_api_key: str | None = None
     openai_text_model: str = "gpt-5.6"
@@ -48,8 +47,21 @@ class Settings(BaseSettings):
     local_tts_model_path: Path = REPO_ROOT / "models/piper/en/en_US/lessac/medium/en_US-lessac-medium.onnx"
     comfyui_base_url: str = "http://127.0.0.1:8188"
 
-    # Optional Power Mode. Free local models remain the default provider path.
-    codex_cli_enabled: bool = True
+    tiktok_client_key: str | None = None
+    tiktok_client_secret: str | None = None
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
+    oauth_redirect_base: str | None = None
+    public_media_base_url: str | None = None
+    cloudflared_path: str = "cloudflared"
+    api_bearer_nonce: str | None = None
+    scheduler_poll_seconds: float = Field(default=15, ge=1, le=300)
+    missed_run_grace_minutes: int = Field(default=360, ge=0, le=10080)
+
+    # Development tooling only. Codex is never part of the production media pipeline.
+    codex_cli_enabled: bool = False
     codex_cli_path: str = "codex"
     codex_model: str | None = None
     codex_timeout_seconds: int = Field(default=900, ge=30, le=3600)

@@ -6,8 +6,6 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import BinaryIO
 
-import boto3
-
 from .config import Settings, get_settings
 
 
@@ -52,29 +50,6 @@ class LocalFileStorage(StorageProvider):
 
     def exists(self, key: str) -> bool:
         return self._path(key).is_file()
-
-
-class S3CompatibleStorage(StorageProvider):
-    def __init__(self, bucket: str, endpoint_url: str | None = None):
-        self.bucket = bucket
-        self.client = boto3.client("s3", endpoint_url=endpoint_url)
-
-    def save(self, stream: BinaryIO, suffix: str = "") -> tuple[str, str]:
-        key = f"{uuid.uuid4()}{suffix if suffix.startswith('.') else ''}"
-        data = stream.read()
-        digest = hashlib.sha256(data).hexdigest()
-        self.client.put_object(Bucket=self.bucket, Key=key, Body=data)
-        return key, digest
-
-    def open(self, key: str) -> BinaryIO:
-        return self.client.get_object(Bucket=self.bucket, Key=key)["Body"]
-
-    def exists(self, key: str) -> bool:
-        try:
-            self.client.head_object(Bucket=self.bucket, Key=key)
-            return True
-        except self.client.exceptions.ClientError:
-            return False
 
 
 class MockStorage(LocalFileStorage):

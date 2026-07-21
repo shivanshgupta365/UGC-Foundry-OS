@@ -2,7 +2,9 @@ import json
 import time
 import uuid
 import wave
+from collections.abc import Callable
 from pathlib import Path
+from threading import RLock, Semaphore
 from typing import Any
 
 import httpx
@@ -19,6 +21,13 @@ class LocalMediaProvider:
 
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
+
+    _model_lock = RLock()
+    _gpu_slots = Semaphore(1)
+    _image_pipeline: Any = None
+    _image_device: str | None = None
+    _piper_voice: Any = None
+    _whisper_model: Any = None
 
     def readiness(self) -> dict[str, Any]:
         return {
@@ -57,7 +66,13 @@ class LocalMediaProvider:
         }
 
     def generate_image(
-        self, prompt: str, output: Path, width: int = 768, height: int = 1024, seed: int = 42
+        self,
+        prompt: str,
+        output: Path,
+        width: int = 768,
+        height: int = 1024,
+        seed: int = 42,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> Path:
         if not self.settings.local_image_model_path.is_file():
             raise LocalModelUnavailable("SDXL Turbo checkpoint is not installed")
@@ -68,25 +83,42 @@ class LocalMediaProvider:
             raise LocalModelUnavailable("Install the API local-media extra to run SDXL Turbo") from error
         device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
         dtype = torch.float16 if device in {"cuda", "mps"} else torch.float32
-        pipeline = StableDiffusionXLPipeline.from_single_file(
-            str(self.settings.local_image_model_path),
-            torch_dtype=dtype,
-            use_safetensors=True,
-        )
-        pipeline.to(device)
-        image = pipeline(
-            prompt=prompt,
-            num_inference_steps=2,
-            guidance_scale=0.0,
-            width=width,
-            height=height,
-            generator=torch.Generator(device=device).manual_seed(seed),
-        ).images[0]
+        with self._model_lock:
+            if self.__class__._image_pipeline is None:
+                pipeline = StableDiffusionXLPipeline.from_single_file(
+                    str(self.settings.local_image_model_path),
+                    torch_dtype=dtype,
+                    use_safetensors=True,
+                )
+                pipeline.to(device)
+                self.__class__._image_pipeline = pipeline
+                self.__class__._image_device = device
+            pipeline = self.__class__._image_pipeline
+        with self._gpu_slots:
+            def cancellation_callback(_pipeline: Any, _step: int, _timestep: Any, callback_kwargs: dict[str, Any]):
+                if cancel_check and cancel_check():
+                    raise RuntimeError("Local image generation cancelled by operator")
+                return callback_kwargs
+
+            image = pipeline(
+                prompt=prompt,
+                num_inference_steps=2,
+                guidance_scale=0.0,
+                width=width,
+                height=height,
+                generator=torch.Generator(device=self.__class__._image_device).manual_seed(seed),
+                callback_on_step_end=cancellation_callback,
+            ).images[0]
         output.parent.mkdir(parents=True, exist_ok=True)
         image.save(output)
         return output
 
-    def synthesize_speech(self, text: str, output: Path) -> Path:
+    def synthesize_speech(
+        self,
+        text: str,
+        output: Path,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> Path:
         if not self.settings.local_tts_model_path.is_file():
             raise LocalModelUnavailable("Piper en_US-lessac-medium voice is not installed")
         try:
@@ -94,14 +126,26 @@ class LocalMediaProvider:
         except ImportError as error:
             raise LocalModelUnavailable("Install the API local-media extra to run Piper") from error
         output.parent.mkdir(parents=True, exist_ok=True)
-        voice = PiperVoice.load(str(self.settings.local_tts_model_path))
+        with self._model_lock:
+            if self.__class__._piper_voice is None:
+                self.__class__._piper_voice = PiperVoice.load(str(self.settings.local_tts_model_path))
+            voice = self.__class__._piper_voice
+        if cancel_check and cancel_check():
+            raise RuntimeError("Local narration generation cancelled by operator")
         with wave.open(str(output), "wb") as wav_file:
             voice.synthesize_wav(text, wav_file)
+        if cancel_check and cancel_check():
+            output.unlink(missing_ok=True)
+            raise RuntimeError("Local narration generation cancelled by operator")
         if not output.is_file() or output.stat().st_size == 0:
             raise RuntimeError("Piper did not produce an audio file")
         return output
 
-    def transcribe(self, source: Path) -> dict[str, Any]:
+    def transcribe(
+        self,
+        source: Path,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
         if not self.settings.local_stt_model_path.is_dir():
             raise LocalModelUnavailable("faster-whisper-small.en is not installed")
         try:
@@ -111,11 +155,19 @@ class LocalMediaProvider:
             raise LocalModelUnavailable("Install the API local-media extra to run faster-whisper") from error
         device = "cuda" if torch.cuda.is_available() else "cpu"
         compute_type = "int8_float16" if device == "cuda" else "int8"
-        model = WhisperModel(str(self.settings.local_stt_model_path), device=device, compute_type=compute_type)
-        segments, info = model.transcribe(str(source), word_timestamps=True)
+        with self._model_lock:
+            if self.__class__._whisper_model is None:
+                self.__class__._whisper_model = WhisperModel(
+                    str(self.settings.local_stt_model_path), device=device, compute_type=compute_type
+                )
+            model = self.__class__._whisper_model
+        with self._gpu_slots:
+            segments, info = model.transcribe(str(source), word_timestamps=True)
         words = []
         text_parts = []
         for segment in segments:
+            if cancel_check and cancel_check():
+                raise RuntimeError("Local caption alignment cancelled by operator")
             text_parts.append(segment.text.strip())
             for word in segment.words or []:
                 words.append(
@@ -141,14 +193,34 @@ class LocalMediaProvider:
         except (httpx.HTTPError, KeyError) as error:
             raise LocalModelUnavailable("ComfyUI is not ready at the configured local endpoint") from error
 
-    def wait_for_comfy_output(self, prompt_id: str, timeout_seconds: int = 1800) -> dict[str, Any]:
+    def wait_for_comfy_output(
+        self,
+        prompt_id: str,
+        timeout_seconds: int = 1800,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
         started = time.monotonic()
         while time.monotonic() - started < timeout_seconds:
+            if cancel_check and cancel_check():
+                self.cancel_comfy_prompt(prompt_id)
+                raise RuntimeError("Local ComfyUI generation cancelled by operator")
             history = self.comfy_history(prompt_id)
             if history:
                 return history
             time.sleep(2)
         raise TimeoutError("Local media generation exceeded the configured timeout")
+
+    def cancel_comfy_prompt(self, prompt_id: str) -> None:
+        try:
+            httpx.post(f"{self.settings.comfyui_base_url}/interrupt", timeout=10)
+            httpx.post(
+                f"{self.settings.comfyui_base_url}/queue",
+                json={"delete": [prompt_id]},
+                timeout=10,
+            )
+        except httpx.HTTPError:
+            # Cancellation is best-effort; the durable lease still prevents result adoption.
+            pass
 
     def comfy_history(self, prompt_id: str) -> dict[str, Any] | None:
         try:

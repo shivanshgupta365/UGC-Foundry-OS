@@ -19,15 +19,7 @@ if (-not $SqlitePath) {
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 
 $DatabaseArtifact = $null
-$Docker = Get-Command docker -ErrorAction SilentlyContinue
-$ContainerId = if ($Docker) { (& docker compose -f (Join-Path $RepoRoot 'docker-compose.yml') ps -q postgres 2>$null) } else { $null }
-if ($Docker -and $LASTEXITCODE -eq 0 -and $ContainerId) {
-  $ContainerDump = '/tmp/ugc-foundry-database.dump'
-  & docker compose -f (Join-Path $RepoRoot 'docker-compose.yml') exec -T postgres pg_dump -U ugc_foundry -Fc -f $ContainerDump ugc_foundry
-  $DatabaseArtifact = 'database.dump'
-  & docker cp "${ContainerId}:${ContainerDump}" (Join-Path $Destination $DatabaseArtifact)
-  & docker compose -f (Join-Path $RepoRoot 'docker-compose.yml') exec -T postgres rm -f $ContainerDump | Out-Null
-} elseif (Test-Path $SqlitePath) {
+if (Test-Path $SqlitePath) {
   $DatabaseArtifact = 'database.sqlite'
   $DatabaseDestination = Join-Path $Destination $DatabaseArtifact
   $BackupCode = @'
@@ -41,7 +33,7 @@ source.close()
 '@
   & python -c $BackupCode $SqlitePath $DatabaseDestination
 } else {
-  throw "No PostgreSQL service or SQLite database is available to back up. Checked: $SqlitePath"
+  throw "No SQLite database is available to back up. Checked: $SqlitePath"
 }
 
 $DataRoot = Join-Path $RepoRoot 'data'

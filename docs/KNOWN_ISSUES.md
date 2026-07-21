@@ -1,11 +1,12 @@
-# Known issues
+# Known issues and external gates
 
-- The first Remotion render downloads a headless Chrome runtime and therefore takes longer than later renders.
-- Local SDXL, faster-whisper and Piper endpoints require the `local-media` Python extra; the base install keeps these large runtime dependencies optional.
-- LTX-Video 2B and its audited API workflow are installed, but full inference is intentionally deferred to the Windows RTX target; the 8 GB shared-memory Mac is not a safe performance proxy. LTX-2.3 is too large for the target RTX 4060 8 GB.
-- ComfyUI's optional workflow-template gallery is not installed because it pulls a large preview-media package. The required runtime, frontend, LTX nodes and checked-in API workflow work without that gallery; startup logs its upstream advisory.
-- A local text model file and a running llama.cpp server are separate readiness states. System & Models reports the file; generation falls back to an explicitly labelled mock if the endpoint is offline.
-- PostgreSQL backup/restore needs Docker running. Packaged desktop backup/restore uses its private SQLite database and must be run while the app is stopped.
-- The macOS DMG is an unsigned local build. Finder's context-menu **Open** is required once; public distribution needs an Apple Developer ID and notarization.
-- Codex quality gates require an existing `codex login` and network access. Local generation, rendering, asset preview and packaging remain available without Codex.
-- A Windows installer cannot be cross-validated on macOS. The NSIS target and Windows CI job are present, but the `.exe`, Credential Manager and CUDA/LTX checks must be produced on a Windows runner.
+- Windows RTX 4060 end-to-end and eight-hour soak proof has not yet been run from this macOS checkout.
+- TikTok public direct posting depends on app audit. Unaudited direct posts are forced to the account's allowed private visibility.
+- YouTube uploads from unverified API projects remain private until Google verification.
+- Instagram publishing requires a verified public domain and temporary Cloudflare Tunnel. If unavailable, the publication falls back to export-only.
+- OAuth credentials, platform reviews, rate limits and real analytics access must be supplied by the operator.
+- SDXL Turbo uses the Stability AI Community License. LTX-Video 0.9.8 uses the LTXV Open Weights License 0.X with use restrictions, disclosure duties and commercial terms for entities at or above its revenue threshold. Review [config/model-manifest.json](../config/model-manifest.json) before distribution.
+- The first Remotion run may download a browser runtime. Release packaging should freeze that browser rather than depending on first-run network access.
+- The current macOS installer is not a public signed/notarized release. Windows signing also requires external certificates.
+- LTX-Video 2B is the 8 GB target; generation quality is lower than larger video models and uploaded licensed footage remains the most predictable production source.
+- Real platform contracts are implemented but cannot be truthfully certified without approved developer applications and live accounts.
