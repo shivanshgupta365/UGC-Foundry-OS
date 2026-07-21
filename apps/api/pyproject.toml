@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ugc-foundry-api"
+version = "0.1.0"
+description = "FastAPI domain and orchestration service for UGC Foundry OS"
+requires-python = ">=3.11"
+dependencies = [
+  "alembic>=1.14,<2",
+  "boto3>=1.35,<2",
+  "dramatiq[redis]>=1.17,<2",
+  "fastapi>=0.115,<1",
+  "httpx>=0.28,<1",
+  "keyring>=25,<26",
+  "openai>=2.8,<3",
+  "pillow>=11,<12",
+  "psycopg[binary]>=3.2,<4",
+  "pydantic-settings>=2.7,<3",
+  "python-multipart>=0.0.20,<1",
+  "redis>=5.2,<6",
+  "sqlalchemy>=2.0,<3",
+  "uvicorn[standard]>=0.34,<1"
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<9",
+  "pytest-cov>=6,<7",
+  "ruff>=0.9,<1"
+]
+local-media = [
+  "accelerate>=1.2,<2",
+  "diffusers>=0.36,<1",
+  "faster-whisper>=1.1,<2",
+  "piper-tts>=1.3,<2",
+  "safetensors>=0.5,<1",
+  "torch>=2.7,<3",
+  "transformers>=4.49,<6"
+]
+
+[project.scripts]
+ugc-foundry-api = "ugc_foundry.main:run"
+ugc-foundry-seed = "ugc_foundry.seed:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = [
+  "E501",  # prose-heavy campaign prompts and metadata are clearer unsplit
+  "B008",  # FastAPI dependency declarations intentionally use Depends defaults
+  "B009",  # generic SQLAlchemy pagination accesses a shared model field
+  "UP017"  # timezone.utc remains compatible with the stored DB timestamps
+]

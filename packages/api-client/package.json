@@ -1,0 +1,16 @@
+{
+  "name": "@ugc-foundry/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {".": "./src/index.ts", "./generated": "./src/generated.ts"},
+  "scripts": {
+    "generate": "openapi-typescript ../../openapi.json -o src/generated.ts",
+    "build": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "echo 'client types verified by tsc'"
+  },
+  "dependencies": {"openapi-fetch": "^0.17.0"},
+  "devDependencies": {"openapi-typescript": "^7.9.1", "typescript": "^5.8.3"}
+}

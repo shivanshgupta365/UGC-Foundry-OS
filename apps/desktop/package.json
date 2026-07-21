@@ -1,0 +1,65 @@
+{
+  "name": "@ugc-foundry/desktop",
+  "version": "0.1.0",
+  "description": "Local-first UGC strategy, generation, rendering, export, and learning system.",
+  "author": "UGC Foundry",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "dev": "tsc && electron .",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "tsc --noEmit",
+    "prepare:api:mac": "../../scripts/desktop/build-api-sidecar.sh",
+    "prepare:api:windows": "powershell -ExecutionPolicy Bypass -File ../../scripts/desktop/build-api-sidecar.ps1",
+    "prepare:web": "node scripts/prepare-resources.mjs",
+    "prepare:icon": "node scripts/prepare-icon.mjs",
+    "dist:mac": "pnpm prepare:api:mac && pnpm prepare:web && pnpm prepare:icon && tsc && electron-builder --mac dmg zip",
+    "dist:windows": "pnpm prepare:api:windows && pnpm prepare:web && pnpm prepare:icon && tsc && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "electron": "40.10.2",
+    "electron-builder": "^26.0.12",
+    "sharp": "^0.34.2",
+    "typescript": "^5.8.3"
+  },
+  "build": {
+    "appId": "ai.operator.ugcfoundry",
+    "productName": "UGC Foundry OS",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {"from": "resources/api", "to": "api"},
+      {"from": "resources/web", "to": "web"},
+      {"from": "resources/bin", "to": "bin"},
+      {"from": "../../prompts", "to": "prompts"}
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "icon": "build/icon.png",
+      "target": ["dmg", "zip"],
+      "artifactName": "UGC-Foundry-OS-${version}-${arch}.${ext}",
+      "identity": null
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": ["nsis"],
+      "artifactName": "UGC-Foundry-OS-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

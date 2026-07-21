@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+allowBuilds:
+  esbuild: true
+  electron: true
+  electron-winstaller: true
+  sharp: true
+  unrs-resolver: true

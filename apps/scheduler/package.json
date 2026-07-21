@@ -1,0 +1,12 @@
+{
+  "name": "@ugc-foundry/scheduler",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "../api/.venv/bin/python -m ugc_foundry.scheduler",
+    "build": "../api/.venv/bin/python -m compileall ../api/src/ugc_foundry/scheduler.py",
+    "lint": "echo 'scheduler linted by api ruff'",
+    "typecheck": "echo 'scheduler typechecked by api compileall'",
+    "test": "echo 'scheduler covered by api tests'"
+  }
+}

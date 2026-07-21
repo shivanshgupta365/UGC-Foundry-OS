@@ -1,0 +1,11 @@
+{
+  "name": "@ugc-foundry/render-worker",
+  "private": true,
+  "scripts": {
+    "dev": "../api/.venv/bin/dramatiq ugc_foundry.worker --queues render --processes 1 --threads 1",
+    "build": "../api/.venv/bin/python -m compileall ../api/src/ugc_foundry/worker.py",
+    "lint": "echo 'worker linted by api ruff'",
+    "typecheck": "echo 'worker typechecked by api compileall'",
+    "test": "echo 'worker covered by api tests'"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "name": "@ugc-foundry/video-templates",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "remotion studio src/index.ts",
+    "studio": "remotion studio src/index.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "render": "tsx src/render.ts",
+    "post": "tsx src/post-batch.ts",
+    "smoke": "tsx src/smoke.ts"
+  },
+  "dependencies": {
+    "@remotion/bundler": "^4.0.360",
+    "@remotion/cli": "^4.0.360",
+    "@remotion/renderer": "^4.0.360",
+    "@remotion/zod-types": "^4.0.360",
+    "remotion": "^4.0.360",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "@types/react": "^19.1.6",
+    "tsx": "^4.20.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1,0 +1,122 @@
+- generic [active] [ref=f1e1]:
+  - generic [ref=f1e2]:
+    - complementary [ref=f1e3]:
+      - link "F UGC FOUNDRY OPERATING SYSTEM" [ref=f1e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=f1e5]: F
+        - generic [ref=f1e6]:
+          - text: UGC FOUNDRY
+          - generic [ref=f1e7]: OPERATING SYSTEM
+      - navigation [ref=f1e8]:
+        - link "⌁ Command centre" [ref=f1e9] [cursor=pointer]:
+          - /url: /
+          - generic [ref=f1e10]: ⌁
+          - generic [ref=f1e11]: Command centre
+        - link "◎ Campaigns" [ref=f1e12] [cursor=pointer]:
+          - /url: /campaigns
+          - generic [ref=f1e13]: ◎
+          - generic [ref=f1e14]: Campaigns
+        - link "▤ Content projects" [ref=f1e15] [cursor=pointer]:
+          - /url: /projects
+          - generic [ref=f1e16]: ▤
+          - generic [ref=f1e17]: Content projects
+        - link "↯ Hook lab" [ref=f1e18] [cursor=pointer]:
+          - /url: /hooks
+          - generic [ref=f1e19]: ↯
+          - generic [ref=f1e20]: Hook lab
+        - link "¶ Script studio" [ref=f1e21] [cursor=pointer]:
+          - /url: /scripts
+          - generic [ref=f1e22]: ¶
+          - generic [ref=f1e23]: Script studio
+        - link "▦ Storyboards" [ref=f1e24] [cursor=pointer]:
+          - /url: /storyboards
+          - generic [ref=f1e25]: ▦
+          - generic [ref=f1e26]: Storyboards
+        - link "◫ Asset library" [ref=f1e27] [cursor=pointer]:
+          - /url: /assets
+          - generic [ref=f1e28]: ◫
+          - generic [ref=f1e29]: Asset library
+        - link "▶ Render queue" [ref=f1e30] [cursor=pointer]:
+          - /url: /renders
+          - generic [ref=f1e31]: ▶
+          - generic [ref=f1e32]: Render queue
+        - link "∿ Learning loop" [ref=f1e33] [cursor=pointer]:
+          - /url: /analytics
+          - generic [ref=f1e34]: ∿
+          - generic [ref=f1e35]: Learning loop
+        - link "⚙ System & models" [ref=f1e36] [cursor=pointer]:
+          - /url: /settings
+          - generic [ref=f1e37]: ⚙
+          - generic [ref=f1e38]: System & models
+      - generic [ref=f1e41]:
+        - text: LOCAL-FIRST
+        - generic [ref=f1e42]: Private operator workspace
+    - main [ref=f1e43]:
+      - generic [ref=f1e44]:
+        - generic [ref=f1e45]:
+          - text: FOUNDRY /
+          - strong [ref=f1e46]: PROJECTS
+        - generic [ref=f1e47]:
+          - generic [ref=f1e48]: LOCAL MODE
+          - generic [ref=f1e49]: FO
+      - generic [ref=f1e50]:
+        - generic [ref=f1e55]:
+          - generic [ref=f1e56]:
+            - paragraph [ref=f1e57]: Consideration / Instagram / ugc-problem-solution
+            - heading "AI Workflow Template Pack - Ugc Problem Solution" [level=1] [ref=f1e58]
+            - paragraph [ref=f1e59]: A credible, direct, creator-native ugc-problem-solution focused on rebuilding the same ai workflow every week will improve email capture for US knowledge workers.
+          - generic [ref=f1e60]: APPROVED
+        - generic [ref=f1e61]:
+          - complementary [ref=f1e62]:
+            - heading "PRODUCTION STAGES" [level=3] [ref=f1e63]
+            - generic [ref=f1e64]:
+              - generic [ref=f1e65]: DRAFT
+              - generic [ref=f1e66]: STRATEGY
+              - generic [ref=f1e67]: IDEATION
+              - generic [ref=f1e68]: HOOKS
+              - generic [ref=f1e69]: SCRIPT
+              - generic [ref=f1e70]: STORYBOARD
+              - generic [ref=f1e71]: ASSET PREPARATION
+              - generic [ref=f1e72]: READY TO RENDER
+              - generic [ref=f1e73]: RENDERING
+              - generic [ref=f1e74]: REVIEW
+              - generic [ref=f1e75]: APPROVED
+              - generic [ref=f1e76]: EXPORTED
+              - generic [ref=f1e77]: ANALYZED
+          - generic [ref=f1e78]:
+            - generic [ref=f1e80]:
+              - generic [ref=f1e81]: UGC-PROBLEM-SOLUTION
+              - heading "If you do the same office task every week, you do not have a workload problem. You have a systems problem." [level=2] [ref=f1e82]
+              - paragraph [ref=f1e83]: DEMONSTRATION
+            - generic [ref=f1e84]:
+              - generic "Creator at desk closes a cluttered document and looks to camera." [ref=f1e85]: 1 · 4s
+              - generic "Fast montage of copied notes, tabs, and repetitive checklists." [ref=f1e86]: 2 · 5s
+              - generic "Prompt document on screen with disconnected steps highlighted." [ref=f1e87]: 3 · 5s
+              - generic "Product screen demonstration with four workflow stages." [ref=f1e88]: 4 · 7s
+              - generic "Clean before-and-after comparison of old and new workflow." [ref=f1e89]: 5 · 5s
+              - generic "Product pack and CTA card with disclosure line." [ref=f1e90]: 6 · 4s
+            - generic [ref=f1e91]:
+              - generic [ref=f1e92]: HOOK LAB / 4 OPTIONS
+              - generic [ref=f1e93]:
+                - button "If you do the same office task every week, you do not have a workload problem. You have a systems problem." [ref=f1e94]
+                - button "Stop rebuilding the same workflow from a blank page." [ref=f1e95]
+                - button "I turned a recurring 12-step task into one reusable AI workflow." [ref=f1e96]
+                - button "The best AI tool is not another app. It is a workflow you can run twice." [ref=f1e97]
+            - generic [ref=f1e98]:
+              - generic [ref=f1e99]: SCRIPT STUDIO / VERSION 1
+              - textbox [ref=f1e100]: "Stop rebuilding the same workflow from a blank page. Every week, rebuilding the same ai workflow every week steals attention before the important work even starts. Saving one more prompt does not fix it. The inputs, checks, and output format still live in your head. This AI Workflow Template Pack turns the whole job into a reusable sequence: add the source, run the steps, review the result, and save the finished workflow. The value is not magic. It is consistency: the next run starts from a working system instead of zero. Get the workflow pack"
+          - complementary [ref=f1e101]:
+            - heading "CONTEXTUAL CONTROLS" [level=3] [ref=f1e102]
+            - button "Render preview" [ref=f1e103] [cursor=pointer]
+            - button "Build publishing ZIP" [ref=f1e122] [cursor=pointer]
+            - generic [ref=f1e105]:
+              - text: CAMPAIGN INVARIANT
+              - paragraph [ref=f1e106]: "Audience: linkedPain: Rebuilding the same AI workflow every weekStage: ConsiderationCTA: Get the workflow packHypothesis: measurable"
+            - generic [ref=f1e107]:
+              - text: RENDER HISTORY
+              - paragraph [ref=f1e108]:
+                - generic [ref=f1e109]: COMPLETED
+                - text: 100%
+        - generic [ref=f1e123]: Approval complete.
+  - button "Open Next.js Dev Tools" [ref=f1e115] [cursor=pointer]
+  - alert [ref=f1e121]

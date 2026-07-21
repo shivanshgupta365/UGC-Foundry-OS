@@ -1,0 +1,3 @@
+[console_scripts]
+ugc-foundry-api = ugc_foundry.main:run
+ugc-foundry-seed = ugc_foundry.seed:main

@@ -1,0 +1,25 @@
+{
+  "name": "ugc-foundry-os",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "scripts": {
+    "dev": "turbo dev --parallel",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "typecheck": "turbo typecheck",
+    "test": "turbo test",
+    "format": "prettier --write .",
+    "api:dev": "pnpm --filter @ugc-foundry/api dev",
+    "web:dev": "pnpm --filter @ugc-foundry/web dev",
+    "desktop:dev": "pnpm --filter @ugc-foundry/desktop dev",
+    "desktop:mac": "pnpm --filter @ugc-foundry/desktop dist:mac",
+    "desktop:windows": "pnpm --filter @ugc-foundry/desktop dist:windows",
+    "render:studio": "pnpm --filter @ugc-foundry/video-templates studio",
+    "render:smoke": "pnpm --filter @ugc-foundry/video-templates smoke"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2",
+    "turbo": "^2.5.8"
+  }
+}

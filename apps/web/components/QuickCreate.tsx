@@ -1,0 +1,25 @@
+'use client';
+
+import {useEffect, useMemo, useState} from 'react';
+import {api, type Audience, type Brand, type Offer, type Product} from '@/lib/api';
+
+type Collection<T> = {items: T[]};
+export function QuickCreate({onClose, onCreated}: {onClose: () => void; onCreated: () => void}) {
+  const [brands, setBrands] = useState<Brand[]>([]); const [products, setProducts] = useState<Product[]>([]); const [audiences, setAudiences] = useState<Audience[]>([]); const [offers, setOffers] = useState<Offer[]>([]);
+  const [form, setForm] = useState({brand_id:'',product_id:'',audience_id:'',offer_id:'',goal:'Email capture',funnel_stage:'Consideration',pain_or_desire:'Repetitive office work',platforms:['Instagram'],formats:['ugc-problem-solution','screen-demo','educational-carousel'],style:'credible, direct, creator-native',variations:3});
+  const [busy,setBusy]=useState(false); const [error,setError]=useState('');
+  useEffect(()=>{Promise.all([api<Collection<Brand>>('/brands'),api<Collection<Product>>('/products'),api<Collection<Audience>>('/audiences'),api<Collection<Offer>>('/offers')]).then(([b,p,a,o])=>{setBrands(b.items);setProducts(p.items);setAudiences(a.items);setOffers(o.items);const brand=b.items[0];const product=p.items.find(x=>x.brand_id===brand?.id);const audience=a.items.find(x=>x.brand_id===brand?.id);const offer=o.items.find(x=>x.product_id===product?.id);setForm(v=>({...v,brand_id:brand?.id??'',product_id:product?.id??'',audience_id:audience?.id??'',offer_id:offer?.id??''}));}).catch((e:Error)=>setError(e.message));},[]);
+  const availableProducts=useMemo(()=>products.filter(x=>x.brand_id===form.brand_id),[products,form.brand_id]); const availableAudiences=useMemo(()=>audiences.filter(x=>x.brand_id===form.brand_id),[audiences,form.brand_id]); const availableOffers=useMemo(()=>offers.filter(x=>x.product_id===form.product_id),[offers,form.product_id]);
+  const submit=async()=>{setBusy(true);setError('');try{await api('/campaigns/quick-create',{method:'POST',body:JSON.stringify(form)});localStorage.setItem('ugc-foundry-quick-defaults',JSON.stringify(form));onCreated();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
+  return <div className="modal-scrim"><div className="modal"><header><div><p className="eyebrow">SEVEN DECISIONS / ONE CAMPAIGN</p><h2>Quick create</h2></div><button className="icon-button" onClick={onClose}>×</button></header>{error&&<div className="error-banner">{error}</div>}<div className="form-grid">
+    <div className="field"><label>01 / BRAND</label><select value={form.brand_id} onChange={e=>{const brand_id=e.target.value;const product=products.find(x=>x.brand_id===brand_id);const audience=audiences.find(x=>x.brand_id===brand_id);const offer=offers.find(x=>x.product_id===product?.id);setForm({...form,brand_id,product_id:product?.id??'',audience_id:audience?.id??'',offer_id:offer?.id??''});}}>{brands.map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></div>
+    <div className="field"><label>02 / PRODUCT</label><select value={form.product_id} onChange={e=>{const product_id=e.target.value;setForm({...form,product_id,offer_id:offers.find(x=>x.product_id===product_id)?.id??''});}}>{availableProducts.map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></div>
+    <div className="field"><label>03 / AUDIENCE</label><select value={form.audience_id} onChange={e=>setForm({...form,audience_id:e.target.value})}>{availableAudiences.map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></div>
+    <div className="field"><label>04 / OFFER + CTA</label><select value={form.offer_id} onChange={e=>setForm({...form,offer_id:e.target.value})}>{availableOffers.map(x=><option value={x.id} key={x.id}>{x.name} — {x.cta}</option>)}</select></div>
+    <div className="field"><label>05 / GOAL</label><select value={form.goal} onChange={e=>setForm({...form,goal:e.target.value})}><option>Email capture</option><option>Awareness</option><option>Product conversion</option><option>Engagement</option></select></div>
+    <div className="field"><label>06 / FUNNEL STAGE</label><select value={form.funnel_stage} onChange={e=>setForm({...form,funnel_stage:e.target.value})}><option>Awareness</option><option>Consideration</option><option>Conversion</option><option>Retention</option></select></div>
+    <div className="field full"><label>07 / PAIN OR DESIRE</label><input value={form.pain_or_desire} onChange={e=>setForm({...form,pain_or_desire:e.target.value})}/></div>
+    <div className="field"><label>PLATFORM</label><select value={form.platforms[0]} onChange={e=>setForm({...form,platforms:[e.target.value]})}><option>Instagram</option><option>TikTok</option><option>YouTube Shorts</option></select></div>
+    <div className="field"><label>OUTPUT PACK</label><input value="UGC + screen demo + carousel" readOnly/></div>
+  </div><div className="form-actions"><button className="button" onClick={onClose}>Cancel</button><button className="button primary" onClick={submit} disabled={busy||!form.offer_id}>{busy?'Building campaign…':'Create campaign + 3 projects'}</button></div></div></div>;
+}

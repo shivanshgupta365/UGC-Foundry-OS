@@ -1,0 +1,72 @@
+name: Desktop release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pnpm install --frozen-lockfile
+      - run: python -m venv apps/api/.venv
+      - run: apps/api/.venv/bin/python -m pip install -e 'apps/api[local-media]'
+      - run: brew install ffmpeg
+      - run: pnpm desktop:mac
+      - name: Smoke packaged macOS runtime
+        run: |
+          "apps/desktop/release/mac-arm64/UGC Foundry OS.app/Contents/MacOS/UGC Foundry OS" --smoke-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ugc-foundry-macos
+          path: apps/desktop/release/UGC-Foundry-OS-*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pnpm install --frozen-lockfile
+      - run: python -m venv apps/api/.venv
+      - run: apps/api/.venv/Scripts/python.exe -m pip install -e "apps/api[local-media]"
+      - run: choco install ffmpeg -y --no-progress
+      - run: pnpm desktop:windows
+      - name: Smoke packaged Windows runtime
+        shell: pwsh
+        run: |
+          & "apps/desktop/release/win-unpacked/UGC Foundry OS.exe" --smoke-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ugc-foundry-windows
+          path: apps/desktop/release/UGC-Foundry-OS-Setup-*.exe
+          if-no-files-found: error

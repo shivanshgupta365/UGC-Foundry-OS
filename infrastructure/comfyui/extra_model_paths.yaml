@@ -1,0 +1,7 @@
+ugc_foundry:
+  base_path: ../../models
+  checkpoints: |
+    sdxl-turbo
+    ltx-video-2b
+  diffusion_models: ltx-video-2b
+  text_encoders: ltx-video-2b/text-encoder-download/split_files/text_encoders

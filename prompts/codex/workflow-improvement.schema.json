@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "quality_score",
+    "improved_hypothesis",
+    "improved_hook",
+    "improved_script",
+    "improved_script_sections",
+    "scene_improvements",
+    "media_prompt",
+    "render_directives",
+    "platform_improvements",
+    "recommendations",
+    "assumptions",
+    "evidence_required",
+    "risks"
+  ],
+  "properties": {
+    "summary": {"type": "string"},
+    "quality_score": {"type": "number", "minimum": 0, "maximum": 100},
+    "improved_hypothesis": {"type": "string"},
+    "improved_hook": {"type": "string"},
+    "improved_script": {"type": "string"},
+    "improved_script_sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "text", "purpose"],
+        "properties": {
+          "name": {"type": "string"},
+          "text": {"type": "string"},
+          "purpose": {"type": "string"}
+        }
+      }
+    },
+    "scene_improvements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scene_number", "on_screen_text", "visual_description", "camera_motion"],
+        "properties": {
+          "scene_number": {"type": "integer", "minimum": 1},
+          "on_screen_text": {"type": "string"},
+          "visual_description": {"type": "string"},
+          "camera_motion": {"type": "string"}
+        }
+      }
+    },
+    "media_prompt": {"type": "string"},
+    "render_directives": {"type": "array", "items": {"type": "string"}},
+    "platform_improvements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["platform", "title", "caption", "description", "alt_text"],
+        "properties": {
+          "platform": {"type": "string"},
+          "title": {"type": "string"},
+          "caption": {"type": "string"},
+          "description": {"type": "string"},
+          "alt_text": {"type": "string"}
+        }
+      }
+    },
+    "recommendations": {"type": "array", "items": {"type": "string"}},
+    "assumptions": {"type": "array", "items": {"type": "string"}},
+    "evidence_required": {"type": "array", "items": {"type": "string"}},
+    "risks": {"type": "array", "items": {"type": "string"}}
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@ugc-foundry/api",
+  "private": true,
+  "scripts": {
+    "dev": ".venv/bin/uvicorn ugc_foundry.main:app --reload --host 127.0.0.1 --port 8000",
+    "build": ".venv/bin/python -m compileall src",
+    "lint": ".venv/bin/ruff check src tests",
+    "typecheck": ".venv/bin/python -m compileall src",
+    "test": ".venv/bin/pytest"
+  }
+}
