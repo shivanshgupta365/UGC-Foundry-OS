@@ -40,7 +40,12 @@
     ],
     "extraResources": [
       {"from": "resources/api", "to": "api"},
-      {"from": "resources/web", "to": "web"},
+      {
+        "from": "resources/web",
+        "to": "web",
+        "filter": ["**/*"]
+      },
+      {"from": "resources/web/node_modules/.pnpm", "to": "web/node_modules/.pnpm"},
       {"from": "resources/bin", "to": "bin"},
       {"from": "../../prompts", "to": "prompts"}
     ],
@@ -49,7 +54,7 @@
       "icon": "build/icon.png",
       "target": ["dmg", "zip"],
       "artifactName": "UGC-Foundry-OS-${version}-${arch}.${ext}",
-      "identity": null
+      "identity": "-"
     },
     "win": {
       "icon": "build/icon.png",
