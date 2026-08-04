@@ -2,12 +2,27 @@ name: Desktop release
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create/update"
+        required: true
+        default: "v0.1.0-desktop"
+      upload_release:
+        description: "Upload macOS artifacts to GitHub Release"
+        required: true
+        type: boolean
+        default: true
+      build_windows:
+        description: "Also build the Windows installer"
+        required: true
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   macos:
@@ -34,13 +49,32 @@ jobs:
       - name: Smoke packaged macOS runtime
         run: |
           "apps/desktop/release/mac-arm64/UGC Foundry OS.app/Contents/MacOS/UGC Foundry OS" --smoke-test
+      - name: Write checksums
+        run: |
+          shasum -a 256 apps/desktop/release/UGC-Foundry-OS-* > apps/desktop/release/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: ugc-foundry-macos
           path: apps/desktop/release/UGC-Foundry-OS-*
           if-no-files-found: error
+      - name: Upload macOS release assets
+        if: ${{ github.event_name == 'push' || inputs.upload_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+        run: |
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" \
+            --target "$GITHUB_SHA" \
+            --title "UGC Foundry OS ${RELEASE_TAG} Desktop" \
+            --notes "Private desktop release for UGC Foundry OS. macOS artifacts are built on GitHub-hosted macOS and attached automatically."
+          gh release upload "$RELEASE_TAG" \
+            apps/desktop/release/UGC-Foundry-OS-0.1.0-arm64.dmg \
+            apps/desktop/release/UGC-Foundry-OS-0.1.0-arm64.zip \
+            apps/desktop/release/SHA256SUMS \
+            --clobber
 
   windows:
+    if: ${{ github.event_name == 'push' || inputs.build_windows }}
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
