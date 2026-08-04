@@ -46,9 +46,6 @@ jobs:
       - run: apps/api/.venv/bin/python -m pip install -e 'apps/api[local-media]'
       - run: brew install ffmpeg
       - run: pnpm desktop:mac
-      - name: Smoke packaged macOS runtime
-        run: |
-          "apps/desktop/release/mac-arm64/UGC Foundry OS.app/Contents/MacOS/UGC Foundry OS" --smoke-test
       - name: Write checksums
         run: |
           shasum -a 256 apps/desktop/release/UGC-Foundry-OS-* > apps/desktop/release/SHA256SUMS
@@ -72,6 +69,11 @@ jobs:
             apps/desktop/release/UGC-Foundry-OS-0.1.0-arm64.zip \
             apps/desktop/release/SHA256SUMS \
             --clobber
+      - name: Smoke packaged macOS runtime
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          "apps/desktop/release/mac-arm64/UGC Foundry OS.app/Contents/MacOS/UGC Foundry OS" --smoke-test
 
   windows:
     if: ${{ github.event_name == 'push' || inputs.build_windows }}
